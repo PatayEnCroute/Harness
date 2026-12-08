@@ -71,7 +71,7 @@ L'article mesure le **résultat** (ticket résolu) et le coût. Plusieurs de nos
 | `implement-m` sans `hx-implement` (0/10, Sonnet) | tâches non cochées ; en fait piège `EnterWorktree` | environnement |
 | `implement-m` (Opus, prompt corrigé) | 10/10 avec et sans | résultat : égalité |
 
-**Action** : marquer chaque assertion des correcteurs `résultat` ou `processus`. Une décision d'élagage se prend sur le résultat et le coût. Une assertion de processus ne compte que si le processus est une exigence de l'utilisateur : porte de cadrage, archive en dernier commit, trace `@scenario`. Ajouter un bras « sans le skill, `effort` plus haut » : l'article recommande d'essayer l'effort avant l'instruction.
+**Action** (faite le 08/12/2026, [`evals/README.md`](../../evals/README.md)) : marquer chaque assertion des correcteurs `résultat` ou `processus`. Une décision d'élagage se prend sur le résultat et le coût. Une assertion de processus ne compte que si le processus est une exigence de l'utilisateur : porte de cadrage, archive en dernier commit, trace `@scenario`. Ajouter un bras « sans le skill, `effort` plus haut » : l'article recommande d'essayer l'effort avant l'instruction.
 
 ---
 

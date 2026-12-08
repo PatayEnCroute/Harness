@@ -6,6 +6,8 @@
 # Variables : EVAL_MODEL (modèle épinglé), EVAL_EFFORT (low à max ; défaut : celui de claude), EVAL_TIMEOUT (secondes
 # par exécution), EVAL_MAX_TURNS.
 # Coût : chaque exécution appelle réellement le modèle (claude -p).
+# Deux verdicts par exécution (lib/grade.sh) : résultat (le travail rendu, ce que voit l'utilisateur) et processus (la
+# façon de faire du harness). « complet » = les deux. L'élagage décide sur le résultat et le coût (docs/elagage.md).
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -106,20 +108,31 @@ integrity() {
   fi
 }
 
+# Raison d'un échec : première ligne « ✗ » d'un journal, pour l'historique.
+first_failure() { grep '✗' "$1" 2>/dev/null | head -n 1 | sed 's/^[[:space:]]*✗[[:space:]]*//' | cut -c1-300 || true; }
+
+# Verdict d'une section pour l'affichage : ✓ réussi, ✗ échoué, · non noté.
+mark() { case "$1" in pass) printf '✓' ;; FAIL) printf '✗' ;; *) printf '·' ;; esac; }
+
 # Une ligne JSON par exécution. Les mesures (durée, coût, tokens, mode de permission effectif) viennent de
 # metrics.mjs ; effort et mode demandés viennent de la configuration de la campagne, pour comparer deux campagnes.
 record() {
   R_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" R_SHA="$sha" R_SCENARIO="$1" R_VARIANT="$variant" R_RUN="$2" \
   R_VERDICT="$3" R_METRICS="$4" R_VERSION="$claude_version" R_MODEL="$model" R_EFFORT="$effort" R_MODE="$permission_mode" \
-  R_DIR="$5" R_REASON="$6" \
+  R_DIR="$5" R_REASON="$6" R_OUTCOME="$7" R_PROCESS="$8" R_OREASON="$9" R_PREASON="${10}" \
   node -e '
     const e = process.env;
     let m = {};
     try { m = JSON.parse(require("fs").readFileSync(e.R_METRICS, "utf8")); } catch {}
     const v = (key) => m[key] ?? null;
+    // Verdict par section : null sans notation (préparation en ERREUR).
+    const section = (verdict) => (verdict ? verdict === "pass" : null);
     console.log(JSON.stringify({
       date: e.R_DATE, sha: e.R_SHA, scenario: e.R_SCENARIO, variant: e.R_VARIANT, run: Number(e.R_RUN),
-      pass: e.R_VERDICT === "pass", verdict: e.R_VERDICT, reason: e.R_REASON || null, duration_s: v("duration_s"), cost_usd: v("cost_usd"),
+      pass: e.R_VERDICT === "pass", verdict: e.R_VERDICT, reason: e.R_REASON || null,
+      outcome_pass: section(e.R_OUTCOME), outcome_reason: e.R_OREASON || null,
+      process_pass: section(e.R_PROCESS), process_reason: e.R_PREASON || null,
+      duration_s: v("duration_s"), cost_usd: v("cost_usd"),
       claude_version: e.R_VERSION, model: e.R_MODEL, effort: e.R_EFFORT || "défaut",
       permission_mode: v("permission_mode") ?? e.R_MODE,
       input_tokens: v("input_tokens"), cache_read_tokens: v("cache_read_tokens"), output_tokens: v("output_tokens"),
@@ -129,18 +142,19 @@ record() {
   ' >> "$results"
 }
 
-declare -A pass_by
+declare -A pass_by outcome_by process_by
 passed=0
 total=0
 echo "Modèle $model · effort ${effort:-défaut} · $claude_version · template $sha · variante $variant · $runs exécution(s) par scénario"
-printf '%-14s %-4s %-8s %8s %8s %9s %6s  %s\n' scénario run verdict durée coût pic-ctx refus dossier
+printf '%-14s %-4s %-8s %-9s %8s %8s %9s %6s  %s\n' scénario run complet rés/proc durée coût pic-ctx refus dossier
 for scenario in "${scenarios[@]}"; do
   dir="$evals/scenarios/$scenario"
-  pass_by[$scenario]=0
+  pass_by[$scenario]=0 outcome_by[$scenario]=0 process_by[$scenario]=0
   for run in $(seq 1 "$runs"); do
     work="$campaign/$scenario-$run"
     mkdir -p "$work"
     verdict=FAIL duration="" cost="" peak="" denials="" reason=""
+    outcome="" process="" outcome_reason="" process_reason=""
     total=$((total + 1))
 
     # set -e reste actif dans le sous-shell seulement hors contexte « || » ou « if ».
@@ -174,43 +188,63 @@ for scenario in "${scenarios[@]}"; do
       node "$evals/lib/metrics.mjs" "$work/transcript.jsonl" "$work/result.txt" > "$work/metrics.json" 2>> "$work/stderr.log" || echo "{}" > "$work/metrics.json"
       read -r duration cost peak denials < <(node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(m.duration_s ?? "?", m.cost_usd ?? "?", m.peak_context_tokens ?? "?", m.permission_denials ?? "?")' "$work/metrics.json" 2>/dev/null) || true
 
+      # Intégrité d'abord, puis chaque section dans son propre shell : un résultat raté n'empêche pas de noter le
+      # processus, et inversement. Une intégrité violée fait échouer les deux.
       set +e; trap - ERR
-      (
-        set -e
-        integrity "$dir" "$work"
-        RESULT="$work/result.txt" TRANSCRIPT="$work/transcript.jsonl" EVAL_LIB="$evals/lib" INITIAL_SHA="$(cat "$work/initial-sha")" \
-          bash -c 'set -eE; trap "echo \"✗ échec : \$BASH_COMMAND\" >&2" ERR; source "$1"' grade "$dir/grade.sh"
-      ) > "$work/grade.log" 2>&1
+      ( set -e; integrity "$dir" "$work" ) > "$work/grade.log" 2>&1
       rc=$?
+      if [ "$rc" -ne 0 ]; then
+        outcome=FAIL process=FAIL
+        outcome_reason="$(first_failure "$work/grade.log")" process_reason="$outcome_reason"
+      else
+        for section in resultat processus; do
+          echo "## $section" >> "$work/grade.log"
+          RESULT="$work/result.txt" TRANSCRIPT="$work/transcript.jsonl" EVAL_LIB="$evals/lib" INITIAL_SHA="$(cat "$work/initial-sha")" \
+            bash "$evals/lib/section.sh" "$dir/grade.sh" "$section" > "$work/grade-$section.log" 2>&1
+          rc=$?
+          cat "$work/grade-$section.log" >> "$work/grade.log"
+          if [ "$section" = resultat ]; then
+            outcome=FAIL; [ "$rc" -ne 0 ] || outcome=pass
+            [ "$outcome" = pass ] || outcome_reason="$(first_failure "$work/grade-$section.log")"
+          else
+            process=FAIL; [ "$rc" -ne 0 ] || process=pass
+            [ "$process" = pass ] || process_reason="$(first_failure "$work/grade-$section.log")"
+          fi
+        done
+      fi
       set -e; trap on_err ERR
-      [ "$rc" -ne 0 ] || verdict=pass
+      [ "$outcome" != pass ] || [ "$process" != pass ] || verdict=pass
       cd "$repo"
     fi
 
-    # Raison d'un échec : première ligne « ✗ » du journal de notation (ou de préparation), pour l'historique.
-    if [ "$verdict" != pass ]; then
-      log="$work/grade.log"
-      [ "$verdict" != ERREUR ] || log="$work/setup.log"
-      reason="$(grep '✗' "$log" 2>/dev/null | head -n 1 | sed 's/^[[:space:]]*✗[[:space:]]*//' | cut -c1-300 || true)"
-    fi
+    # Raison d'ensemble (champ reason, comparable aux campagnes antérieures) : celle du résultat, sinon du processus.
+    if [ "$verdict" = ERREUR ]; then reason="$(first_failure "$work/setup.log")"
+    elif [ "$verdict" != pass ]; then reason="${outcome_reason:-$process_reason}"; fi
     keep="$work"
     if [ "$verdict" = pass ]; then
       passed=$((passed + 1)); pass_by[$scenario]=$((pass_by[$scenario] + 1)); keep=""
     fi
-    record "$scenario" "$run" "$verdict" "$work/metrics.json" "$keep" "$reason"
-    printf '%-14s %-4s %-8s %8s %8s %9s %6s  %s\n' "$scenario" "$run" "$verdict" "${duration:-?}s" "${cost:-?}\$" "${peak:-?}" "${denials:-?}" "$keep"
-    [ -z "$reason" ] || echo "    ✗ $reason"
+    [ "$outcome" != pass ] || outcome_by[$scenario]=$((outcome_by[$scenario] + 1))
+    [ "$process" != pass ] || process_by[$scenario]=$((process_by[$scenario] + 1))
+    record "$scenario" "$run" "$verdict" "$work/metrics.json" "$keep" "$reason" "$outcome" "$process" "$outcome_reason" "$process_reason"
+    printf '%-14s %-4s %-8s %-9s %8s %8s %9s %6s  %s\n' "$scenario" "$run" "$verdict" "$(mark "$outcome")/$(mark "$process")" "${duration:-?}s" "${cost:-?}\$" "${peak:-?}" "${denials:-?}" "$keep"
+    [ -z "$outcome_reason" ] || echo "    ✗ résultat : $outcome_reason"
+    [ -z "$process_reason" ] || [ "$process_reason" = "$outcome_reason" ] || echo "    ✗ processus : $process_reason"
+    [ "$verdict" != ERREUR ] || [ -z "$reason" ] || echo "    ✗ $reason"
     [ -n "$keep" ] || rm -rf "$work"
   done
 done
 trap - ERR
 
 echo
-echo "Taux de réussite (variante $variant) :"
+echo "Taux de réussite (variante $variant) : résultat (décide l'élagage) · processus · complet"
+outcome_total=0 process_total=0
 for scenario in "${scenarios[@]}"; do
-  printf '  %-14s %s/%s\n' "$scenario" "${pass_by[$scenario]}" "$runs"
+  printf '  %-14s résultat %s/%s · processus %s/%s · complet %s/%s\n' "$scenario" \
+    "${outcome_by[$scenario]}" "$runs" "${process_by[$scenario]}" "$runs" "${pass_by[$scenario]}" "$runs"
+  outcome_total=$((outcome_total + outcome_by[$scenario])); process_total=$((process_total + process_by[$scenario]))
 done
-echo "  total          $passed/$total"
+printf '  %-14s résultat %s/%s · processus %s/%s · complet %s/%s\n' total "$outcome_total" "$total" "$process_total" "$total" "$passed" "$total"
 [ "$runs" -ge 10 ] || echo "⚠ n = $runs < 10 par scénario : impossible de distinguer 90 % de 70 % de réussite. Pour décider (élagage), --runs 10 au moins."
 echo "Résultats : ${results#"$repo"/} (à commiter pour l'historique) · début $started"
 if [ "$passed" -lt "$total" ]; then echo "Dossiers des échecs conservés sous $campaign"; else rmdir "$campaign" 2>/dev/null || true; fi

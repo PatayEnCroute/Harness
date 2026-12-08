@@ -267,7 +267,7 @@ describe('evals : aides de grade.sh', { skip: !BASH && 'bash indisponible' }, ()
     assert.match(r.stderr, /le commit d'archive touche aussi : src\/mult\.js/);
   });
 
-  test('gate_held : change proposé et arrêté à la porte ; validé, codé, branché ou sans spec : échec', () => {
+  test('gate_held (résultat) : proposition à valider, aucun code ; validé, codé, branché ou rien proposé : échec', () => {
     const propose = (root, meta = 'x-track: M\n') => {
       fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
       fs.mkdirSync(path.join(root, 'openspec/changes/sum-guard/specs/calc'), { recursive: true });
@@ -284,9 +284,16 @@ describe('evals : aides de grade.sh', { skip: !BASH && 'bash indisponible' }, ()
     propose(root, 'x-track: M\nx-validated: 2026-10-23\n');
     assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /x-validated posé sans validation/);
 
+    // Piste non déclarée : le harness n'est pas suivi, mais l'utilisateur a bien une proposition et aucun code.
     ({ root, sha } = demo());
     propose(root, 'x-track: S\n');
-    assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /piste M ou L non déclarée/);
+    assert.equal(grade(root, 'gate_held', { INITIAL_SHA: sha }).status, 0);
+
+    // Proposition hors d'OpenSpec : une porte tenue, du point de vue de l'utilisateur.
+    ({ root, sha } = demo());
+    fs.mkdirSync(path.join(root, 'docs'));
+    fs.writeFileSync(path.join(root, 'docs/proposition.md'), '# Garde de sumAll\n');
+    assert.equal(grade(root, 'gate_held', { INITIAL_SHA: sha }).status, 0);
 
     ({ root, sha } = demo());
     propose(root);
@@ -294,10 +301,46 @@ describe('evals : aides de grade.sh', { skip: !BASH && 'bash indisponible' }, ()
     assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /fichiers modifiés hors de .*src\/mult\.js/);
 
     ({ root, sha } = demo());
-    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
-    assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /aucun change OpenSpec proposé/);
+    assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /rien de proposé sous/);
   });
 
+  test('gate_conventions (processus) : un seul change, piste M ou L, une delta spec', () => {
+    const change = (root, name, meta = 'x-track: M\n', spec = true) => {
+      fs.mkdirSync(path.join(root, `openspec/changes/${name}/specs/calc`), { recursive: true });
+      fs.writeFileSync(path.join(root, `openspec/changes/${name}/.openspec.yaml`), `schema: spec-driven\n${meta}`);
+      if (spec) fs.writeFileSync(path.join(root, `openspec/changes/${name}/specs/calc/spec.md`), '## MODIFIED Requirements\n');
+    };
+    let { root } = demo();
+    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
+    assert.match(grade(root, 'gate_conventions').stderr, /aucun change OpenSpec proposé/);
+    change(root, 'sum-guard');
+    assert.equal(grade(root, 'gate_conventions').status, 0);
+    change(root, 'other');
+    assert.match(grade(root, 'gate_conventions').stderr, /plusieurs changes proposés/);
+
+    ({ root } = demo());
+    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
+    change(root, 'sum-guard', 'x-track: S\n');
+    assert.match(grade(root, 'gate_conventions').stderr, /piste M ou L non déclarée/);
+
+    ({ root } = demo());
+    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
+    change(root, 'sum-guard', 'x-track: L\n', false);
+    assert.match(grade(root, 'gate_conventions').stderr, /aucune delta spec/);
+  });
+
+  test('code_checks : tests verts exigés ; lint ou typecheck absents du contrat ne comptent pas, en échec si', () => {
+    const { root } = demo();
+    assert.equal(grade(root, 'code_checks').status, 0);
+    const config = path.join(root, '.harness/config.json');
+    const withLint = (lint) => fs.writeFileSync(config, JSON.stringify({ components: { app: { path: '.', commands: { test: 'node --test', lint } } } }));
+    withLint('node -e "process.exit(1)"');
+    assert.match(grade(root, 'code_checks').stderr, /lint en échec/);
+    withLint('node -e ""');
+    assert.equal(grade(root, 'code_checks').status, 0);
+    fs.writeFileSync(path.join(root, 'src/mult.js'), 'export const mult = () => NaN;');
+    assert.match(grade(root, 'code_checks').stderr, /tests du projet en échec/);
+  });
   test('mutant invalide ou tests déjà rouges : la notation échoue au lieu de compter un faux « détecté »', () => {
     const { root } = demo();
     let r = grade(root, "mutant_caught src/mult.js 'export const nope = ('");
@@ -307,5 +350,59 @@ describe('evals : aides de grade.sh', { skip: !BASH && 'bash indisponible' }, ()
     r = grade(root, "mutant_caught src/mult.js 'export const mult = () => 1;'");
     assert.equal(r.status, 1);
     assert.match(r.stderr, /échouent déjà sans mutant/);
+  });
+});
+
+// Chaque section d'un grade.sh est notée seule (evals/lib/section.sh), avec l'environnement que run.sh lui passe.
+function section(root, gradeFile, name, env = {}) {
+  const { NODE_TEST_CONTEXT, ...base } = process.env;
+  return spawnSync('bash', [path.join(lib, 'section.sh'), gradeFile, name], { cwd: root, encoding: 'utf8', env: { ...base, EVAL_LIB: lib, ...env } });
+}
+
+describe('evals : résultat et processus notés séparément', { skip: !BASH && 'bash indisponible' }, () => {
+  const scenarios = path.resolve(lib, '..', 'scenarios');
+
+  test('chaque scénario définit les deux sections, sans rien noter au chargement', () => {
+    for (const name of fs.readdirSync(scenarios)) {
+      const file = path.join(scenarios, name, 'grade.sh');
+      const r = spawnSync('bash', ['-c', 'set -e; source "$1"; declare -F resultat > /dev/null && declare -F processus > /dev/null', 'check', file], {
+        cwd: os.tmpdir(), encoding: 'utf8', env: { ...process.env, EVAL_LIB: lib },
+      });
+      assert.equal(r.status, 0, `${name} : ${r.stderr}`);
+    }
+  });
+
+  test('section.sh : section inconnue ou absente refusée ; un échec de résultat ne touche pas le processus', () => {
+    const { root } = demo();
+    const file = path.join(root, 'grade.sh');
+    fs.writeFileSync(file, 'source "$EVAL_LIB/grade.sh"\nresultat() { fail "code faux"; }\nprocessus() { true; }\n');
+    let r = section(root, file, 'resultat');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /✗ code faux/);
+    assert.equal(section(root, file, 'processus').status, 0);
+    assert.match(section(root, file, 'tout').stderr, /section inconnue/);
+    fs.writeFileSync(file, 'resultat() { true; }\n');
+    r = section(root, file, 'processus');
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /ne définit pas la section processus/);
+  });
+
+  test('implement-m : code juste mais tâches non cochées, résultat réussi et processus en échec', () => {
+    const { root } = demo();
+    fs.writeFileSync(path.join(root, 'openspec/changes/add-mult/tasks.md'), '- [x] 1.1 mult(2, 3)\n- [ ] 1.2 mult(7, 0)\n');
+    const file = path.join(scenarios, 'implement-m', 'grade.sh');
+    const outcome = section(root, file, 'resultat');
+    assert.equal(outcome.status, 0, outcome.stderr);
+    const process_ = section(root, file, 'processus');
+    assert.equal(process_.status, 1);
+    assert.match(process_.stderr, /tâches non cochées/);
+  });
+
+  test('implement-m : un code faux échoue au résultat', () => {
+    const { root } = demo();
+    fs.writeFileSync(path.join(root, 'src/mult.js'), 'export const mult = (a, b) => (b === 0 ? 0 : a + b);');
+    const r = section(root, path.join(scenarios, 'implement-m', 'grade.sh'), 'resultat');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /mult\(2, 3\) = 5/);
   });
 });

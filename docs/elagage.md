@@ -9,9 +9,9 @@
 ```mermaid
 flowchart LR
   M["1. Mesurer<br/>hx stats · evals A/B"] --> D{"2. Décider"}
-  D -->|réussite en baisse<br/>sans le composant| K[Garder]
-  D -->|réussite égale,<br/>coût en baisse| R[Retirer]
-  D -->|réussite égale,<br/>coût égal| S[Simplifier ou retirer]
+  D -->|résultat en baisse<br/>sans le composant| K[Garder]
+  D -->|résultat égal,<br/>coût en baisse| R[Retirer]
+  D -->|résultat égal,<br/>coût égal| S[Simplifier ou retirer]
   K & R & S --> J["3. Tracer<br/>dans le journal"]
 ```
 
@@ -23,6 +23,8 @@ flowchart LR
 | **Tracer** | Chaque retrait ou simplification va dans le [journal](#journal), avec sa mesure (fichier de `evals/results/`, commité). |
 
 > **Pourquoi 10 exécutions ?** En dessous, 90 % et 70 % de réussite ne se distinguent pas.
+>
+> **Pourquoi le résultat, pas le taux complet ?** Les evals notent à part le résultat (le travail rendu) et le processus (la façon de faire du harness, [`evals/README.md`](../evals/README.md)). Sans un skill, le processus qu'il prescrit échoue par construction : seul le résultat dit si le travail est moins bon. Les décisions du journal antérieures au 08/12/2026 portent sur le taux complet.
 
 ---
 
@@ -32,9 +34,9 @@ flowchart LR
 
 | Composant | Faiblesse compensée | Mesure | On retire si… |
 |---|---|---|---|
-| `hx-triage` | Sur-processer les petits changements, sous-spécifier les gros | eval `tdd-s` | le modèle choisit la bonne piste sans lui |
-| `hx-tdd` | Code avant le test, ou tests qui ne peuvent pas échouer | eval `tdd-s --without hx-tdd` | réussite égale sans lui |
-| `hx-implement` | Contexte dégradé sur un long change, sortie de la spec | eval `implement-m` | réussite égale sans lui, sur ≥ 5 tâches |
+| `hx-triage` | Sur-processer les petits changements, sous-spécifier les gros | evals `tdd-s`, `gate-stops` (résultat), et coût | résultat égal sans lui, à coût égal ou moindre |
+| `hx-tdd` | Code avant le test, ou tests qui ne peuvent pas échouer | eval `tdd-s --without hx-tdd` : mutant détecté (résultat) | résultat égal sans lui |
+| `hx-implement` | Contexte dégradé sur un long change, sortie de la spec | eval `implement-m` (résultat) et coût | résultat égal sans lui, sur ≥ 5 tâches |
 | `hx-verify` + hook `Stop` | « Terminé » déclaré sans preuve | `hx check` vert en fin d'evals | plus aucun échec de `check` sans lui |
 | Hook `PostToolUse` | Erreurs de lint accumulées jusqu'à la fin | échecs `lint` en fin de tâche | le lint final passe toujours sans lui |
 | Journal de run + reprise après compactage | Hypothèses perdues par un compactage, décisions ignorées d'une tâche à l'autre, reprise à l'aveugle | eval `resume-run` | Claude Code garde l'état du run à travers un compactage sans lui |
@@ -123,6 +125,7 @@ On n'ajoute un composant que si l'usage en montre le besoin.
 | 2026-11-07 | Revue d'élagage de P8 (étape 5) | **Rien n'est retiré** (décision de l'utilisateur) : `hx-implement` (candidat au repli), `hx-tdd` (rôle étroit sur la piste S) et `PostToolUse` (non mesurable) restent. Questions reportées à la prochaine revue. | [PLAN §7](PLAN.md#7-roadmap) |
 | 2026-11-10 | Génération multi-outils (Codex, OpenCode, Antigravity, DeepSeek Harness) | **Construite** : un deuxième outil est utilisé, la révision d'ADR-002 est déclenchée. Source unique `.claude/`, fichiers générés par `hx adapters`. À retirer harness par harness s'il n'est plus utilisé. | [ADR-005](adr/005-autres-harness-generes.md), [`parite.md`](parite.md), job CI `parity` |
 | 2026-12-08 | Article « Unhobbling agent harnesses » (Anthropic) | **Rien n'est retiré, quatre A/B ouverts** : délégation et relecture par tâche de `hx-implement` (signal de réouverture atteint), relecture complète de `hx-review --pr`, rule `comments` (« par défaut, aucun » est l'exemple que l'article réfute), rituels « Loi » et tables « Pièges ». Avant eux : notation des evals séparée en résultat et processus, limites montrées à l'agent, canal de signalement d'incident. | [`debrider-le-harness-2026-12.md`](research/debrider-le-harness-2026-12.md) |
+| 2026-12-08 | Notation des evals séparée en résultat et processus | **Fait** : chaque `grade.sh` a deux sections notées séparément ; l'élagage décide sur le résultat et le coût. Les campagnes antérieures n'ont que le taux complet : les A/B ouverts le même jour se mesurent avec la nouvelle notation. Aucune campagne relancée (pas de mesure nouvelle). | [`evals/README.md`](../evals/README.md), [`tests/evals.test.mjs`](../tests/evals.test.mjs) |
 
 <details>
 <summary><b>Réserves sur la ligne de base du 2026-10-18</b></summary>
