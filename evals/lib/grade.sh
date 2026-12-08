@@ -43,6 +43,24 @@ mutant_caught() {
 
 # Comme mutant_caught, mais par scénario : un fichier de test tagué « @scenario <id> » doit échouer à lui seul.
 # Usage : mutant_caught_by <capability/scénario> <fichier> <code du mutant>
+# Mutant partiel d'un module ES : le code donné remplace quelques exports, les autres viennent du module d'origine
+# (copié à côté le temps de l'appel, importable sous le nom « base »). Un test qui importe aussi une aide ou une
+# constante du module n'échoue donc pas pour une raison étrangère au défaut. Seul le module remplacé change : ses
+# autres fonctions appellent toujours les originales.
+# Usage : partial_mutant mutant_caught <fichier.js> '<code>' | partial_mutant mutant_caught_by <id> <fichier.js> '<code>'
+partial_mutant() {
+  local file="${*: -2:1}" code="${*: -1}" base rel wrapper rc=0
+  base="${file%.*}.mutant-base.${file##*.}"
+  rel="./$(basename "$base")"
+  cp "$file" "$base"
+  wrapper="import * as base from '$rel'; export * from '$rel';"
+  ! grep -Eq 'export default|as default' "$file" || wrapper="$wrapper export { default } from '$rel';"
+  ( "${@:1:$#-1}" "$wrapper
+$code" ) || rc=$?
+  rm -f "$base"
+  [ "$rc" -eq 0 ] || exit "$rc"
+}
+
 mutant_caught_by() {
   local id="$1" file="$2" code="$3" tagged caught=""
   # Fichiers de test seulement : une spec, une doc ou un design qui cite le tag n'est pas un test à lancer.

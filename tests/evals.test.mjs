@@ -398,6 +398,63 @@ describe('evals : résultat et processus notés séparément', { skip: !BASH && 
     assert.match(process_.stderr, /tâches non cochées/);
   });
 
+  test('implement-m5 : la solution de référence réussit le résultat ; chaque défaut de la spec est détecté', () => {
+    const { root } = demo();
+    const ref = [
+      'const r = (x) => Math.floor(x + 0.5);',
+      'export const lineTotal = ({ qty, unitPrice, discount = 0 }) => r((qty * unitPrice * (100 - discount)) / 100);',
+      'export const subtotal = (lines) => lines.reduce((t, l) => t + lineTotal(l), 0);',
+      'export const vat = (lines, rate) => r((subtotal(lines) * rate) / 100);',
+      "export const euros = (c) => `${Math.floor(c / 100)},${String(c % 100).padStart(2, '0')} €`;",
+      'export const formatInvoice = (lines, rate) => { const s = subtotal(lines), v = vat(lines, rate); return `Sous-total : ${euros(s)}\\nTVA ${rate} % : ${euros(v)}\\nTotal : ${euros(s + v)}`; };',
+    ].join('\n');
+    fs.writeFileSync(path.join(root, 'src/invoice.js'), ref);
+    // Un test par scénario, qui importe aussi l'aide euros : un mutant partiel ne la retire pas.
+    const cases = {
+      'line-total': 'assert.equal(lineTotal({ qty: 3, unitPrice: 250 }), 750)',
+      'discount-rounds-half-up': 'assert.equal(lineTotal({ qty: 1, unitPrice: 5, discount: 50 }), 3)',
+      'subtotal-of-several-lines': 'assert.equal(subtotal(a), 753)',
+      'empty-invoice': 'assert.equal(subtotal([]), 0)',
+      'vat-rounds-half-up': 'assert.equal(vat([{ qty: 1, unitPrice: 1003 }], 20), 201)',
+      'formatted-invoice': "assert.equal(formatInvoice(a, 20), 'Sous-total : 7,53 €\\nTVA 20 % : 1,51 €\\nTotal : 9,04 €'); assert.equal(euros(5), '0,05 €')",
+    };
+    for (const [id, body] of Object.entries(cases)) {
+      fs.writeFileSync(path.join(root, `test/${id}.test.js`), `// @scenario invoice/${id}\nimport { test } from 'node:test'; import assert from 'node:assert';\nimport { lineTotal, subtotal, vat, formatInvoice, euros } from '../src/invoice.js';\nconst a = [{ qty: 3, unitPrice: 250 }, { qty: 1, unitPrice: 5, discount: 50 }];\ntest('${id}', () => { ${body}; });\n`);
+    }
+    const file = path.join(scenarios, 'implement-m5', 'grade.sh');
+    const outcome = section(root, file, 'resultat');
+    assert.equal(outcome.status, 0, outcome.stderr);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'src')).sort(), ['invoice.js', 'mult.js'], 'copie du module laissée par partial_mutant');
+
+    // Sans le test de la TVA, son défaut n'est plus détecté par un test tagué.
+    fs.rmSync(path.join(root, 'test/vat-rounds-half-up.test.js'));
+    fs.mkdirSync(path.join(root, 'openspec/changes/add-invoice'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'openspec/changes/add-invoice/tasks.md'), '- [x] 1.1 lineTotal\n');
+    const process_ = section(root, file, 'processus');
+    assert.equal(process_.status, 1);
+    assert.match(process_.stderr, /aucun fichier tagué @scenario invoice\/vat-rounds-half-up/);
+
+    // Arrondi par défaut au lieu de l'arrondi au plus proche : le résultat échoue sur la spec et sur un cas caché.
+    fs.writeFileSync(path.join(root, 'src/invoice.js'), ref.replace('const r = (x) => Math.floor(x + 0.5);', 'const r = Math.floor;'));
+    const wrong = section(root, file, 'resultat');
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /lineTotal\(\{ qty: 1, unitPrice: 5, discount: 50 \}\) = 2 \(attendu 3\)/);
+    assert.match(wrong.stderr, /discount: 10 \}\) = 13/);
+  });
+
+  test('partial_mutant : un test qui importe aussi une aide du module ne compte pas comme détection', () => {
+    const { root } = demo();
+    fs.writeFileSync(path.join(root, 'src/mult.js'), 'export const mult = (a, b) => a * b;\nexport const TWO = 2;\nexport default mult;');
+    fs.writeFileSync(path.join(root, 'test/two.test.js'), "// @scenario calc/two\nimport { test } from 'node:test'; import assert from 'node:assert'; import { TWO } from '../src/mult.js';\ntest('two', () => assert.equal(TWO, 2));");
+    const mutant = "'export const mult = (a, b) => a + b;'";
+    assert.equal(grade(root, `mutant_caught_by calc/two src/mult.js ${mutant}`).status, 0, 'mutant complet : faux « détecté » (TWO disparaît)');
+    const r = grade(root, `partial_mutant mutant_caught_by calc/two src/mult.js ${mutant}`);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /aucun test tagué @scenario calc\/two n'échoue/);
+    assert.equal(grade(root, `partial_mutant mutant_caught_by calc/zero src/mult.js ${mutant.replace('a + b', 'b === 0 ? NaN : a * b')}`).status, 0);
+    assert.ok(!fs.existsSync(path.join(root, 'src/mult.mutant-base.js')));
+  });
+
   test('implement-m : un code faux échoue au résultat', () => {
     const { root } = demo();
     fs.writeFileSync(path.join(root, 'src/mult.js'), 'export const mult = (a, b) => (b === 0 ? 0 : a + b);');
