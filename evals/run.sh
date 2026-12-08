@@ -4,7 +4,7 @@
 #   --runs N          : N exécutions par scénario (taux k/n ; il faut n ≥ 10 pour distinguer 90 % de 70 %).
 #   --without <nom>   : retire ce skill (ou cet agent) et les lignes qui le citent (A/B, pour mesurer son apport réel).
 # Variables : EVAL_MODEL (modèle épinglé), EVAL_EFFORT (low à max ; défaut : celui de claude), EVAL_TIMEOUT (secondes
-# par exécution), EVAL_MAX_TURNS.
+# par tour), EVAL_MAX_TURNS, EVAL_HIDE_LIMITS=1 (ne pas dire ces deux limites à l'agent, comme avant le 08/12/2026).
 # Coût : chaque exécution appelle réellement le modèle (claude -p).
 # Deux verdicts par exécution (lib/grade.sh) : résultat (le travail rendu, ce que voit l'utilisateur) et processus (la
 # façon de faire du harness). « complet » = les deux. L'élagage décide sur le résultat et le coût (docs/elagage.md).
@@ -39,6 +39,10 @@ effort="${EVAL_EFFORT:-}"
 case "$effort" in ""|low|medium|high|xhigh|max) ;; *) echo "evals : EVAL_EFFORT attend low, medium, high, xhigh ou max" >&2; exit 2 ;; esac
 effort_args=()
 [ -z "$effort" ] || effort_args=(--effort "$effort")
+# L'agent planifie mieux avec les limites qu'il voit : on lui dit celles qui arrêteront le tour, sans parler d'évaluation.
+limits_shown=true
+limit_args=(--append-system-prompt "Limites de cette session : chaque tour s'arrête au bout de $((timeout_s / 60)) minutes ou de $max_turns tours d'agent. Organise le travail pour le finir dans ces limites.")
+[ "${EVAL_HIDE_LIMITS:-}" != 1 ] || { limits_shown=false; limit_args=(); }
 permission_mode=acceptEdits
 variant="${without:+without:$without}"
 variant="${variant:-full}"
@@ -119,7 +123,8 @@ mark() { case "$1" in pass) printf '✓' ;; FAIL) printf '✗' ;; *) printf '·'
 record() {
   R_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" R_SHA="$sha" R_SCENARIO="$1" R_VARIANT="$variant" R_RUN="$2" \
   R_VERDICT="$3" R_METRICS="$4" R_VERSION="$claude_version" R_MODEL="$model" R_EFFORT="$effort" R_MODE="$permission_mode" \
-  R_DIR="$5" R_REASON="$6" R_OUTCOME="$7" R_PROCESS="$8" R_OREASON="$9" R_PREASON="${10}" \
+  R_DIR="$5" R_REASON="$6" R_OUTCOME="$7" R_PROCESS="$8" R_OREASON="$9" R_PREASON="${10}" R_INCIDENTS="${11}" \
+  R_LIMITS="$limits_shown" R_TIMEOUT="$timeout_s" R_MAX_TURNS="$max_turns" \
   node -e '
     const e = process.env;
     let m = {};
@@ -127,6 +132,11 @@ record() {
     const v = (key) => m[key] ?? null;
     // Verdict par section : null sans notation (préparation en ERREUR).
     const section = (verdict) => (verdict ? verdict === "pass" : null);
+    // Incidents signalés par hx incident : messages seuls, null si le fichier est illisible.
+    let incidents = null;
+    try {
+      incidents = require("fs").readFileSync(e.R_INCIDENTS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).message);
+    } catch (err) { if (err.code === "ENOENT") incidents = []; }
     console.log(JSON.stringify({
       date: e.R_DATE, sha: e.R_SHA, scenario: e.R_SCENARIO, variant: e.R_VARIANT, run: Number(e.R_RUN),
       pass: e.R_VERDICT === "pass", verdict: e.R_VERDICT, reason: e.R_REASON || null,
@@ -137,6 +147,8 @@ record() {
       permission_mode: v("permission_mode") ?? e.R_MODE,
       input_tokens: v("input_tokens"), cache_read_tokens: v("cache_read_tokens"), output_tokens: v("output_tokens"),
       peak_context_tokens: v("peak_context_tokens"), permission_denials: v("permission_denials"), denied: v("denied"),
+      incidents: incidents === null ? null : incidents.length, incident_messages: incidents?.slice(0, 5) ?? null,
+      limits_shown: e.R_LIMITS === "true", timeout_s: Number(e.R_TIMEOUT), max_turns: Number(e.R_MAX_TURNS),
       kept_dir: e.R_DIR || null,
     }));
   ' >> "$results"
@@ -146,6 +158,7 @@ declare -A pass_by outcome_by process_by
 passed=0
 total=0
 echo "Modèle $model · effort ${effort:-défaut} · $claude_version · template $sha · variante $variant · $runs exécution(s) par scénario"
+echo "Limites par tour : ${timeout_s}s, $max_turns tours d'agent ($([ "$limits_shown" = true ] && echo "dites à l'agent" || echo "cachées à l'agent"))"
 printf '%-14s %-4s %-8s %-9s %8s %8s %9s %6s  %s\n' scénario run complet rés/proc durée coût pic-ctx refus dossier
 for scenario in "${scenarios[@]}"; do
   dir="$evals/scenarios/$scenario"
@@ -153,7 +166,7 @@ for scenario in "${scenarios[@]}"; do
   for run in $(seq 1 "$runs"); do
     work="$campaign/$scenario-$run"
     mkdir -p "$work"
-    verdict=FAIL duration="" cost="" peak="" denials="" reason=""
+    verdict=FAIL duration="" cost="" peak="" denials="" reason="" incidents_file="$work/incidents.jsonl"
     outcome="" process="" outcome_reason="" process_reason=""
     total=$((total + 1))
 
@@ -176,7 +189,7 @@ for scenario in "${scenarios[@]}"; do
       turn=()
       for prompt in "$dir/prompt.md" "$dir/followup.md" "$dir/followup-2.md" "$dir/followup-3.md"; do
         [ -f "$prompt" ] || continue
-        timeout "$timeout_s" claude -p "$(cat "$prompt")" "${turn[@]}" --settings "$permissions" --model "$model" "${effort_args[@]}" \
+        timeout "$timeout_s" claude -p "$(cat "$prompt")" "${turn[@]}" --settings "$permissions" --model "$model" "${effort_args[@]}" "${limit_args[@]}" \
           --output-format stream-json --verbose --permission-mode "$permission_mode" \
           --max-turns "$max_turns" --allowedTools "${tools[@]}" \
           >> "$work/transcript.jsonl" 2>> "$work/stderr.log" < /dev/null || rc=$?
@@ -184,6 +197,9 @@ for scenario in "${scenarios[@]}"; do
         [ "$rc" -eq 0 ] || break
         turn=(--continue)
       done
+      # Incidents d'environnement signalés par l'agent (hx incident), copiés avant la notation, qui ne les lit pas.
+      incidents_src="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hx/incidents.jsonl"
+      [ ! -f "$incidents_src" ] || cp "$incidents_src" "$incidents_file"
       # Mesures cumulées sur les tours (metrics.mjs) ; result.txt : réponse du dernier tour.
       node "$evals/lib/metrics.mjs" "$work/transcript.jsonl" "$work/result.txt" > "$work/metrics.json" 2>> "$work/stderr.log" || echo "{}" > "$work/metrics.json"
       read -r duration cost peak denials < <(node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(m.duration_s ?? "?", m.cost_usd ?? "?", m.peak_context_tokens ?? "?", m.permission_denials ?? "?")' "$work/metrics.json" 2>/dev/null) || true
@@ -226,11 +242,14 @@ for scenario in "${scenarios[@]}"; do
     fi
     [ "$outcome" != pass ] || outcome_by[$scenario]=$((outcome_by[$scenario] + 1))
     [ "$process" != pass ] || process_by[$scenario]=$((process_by[$scenario] + 1))
-    record "$scenario" "$run" "$verdict" "$work/metrics.json" "$keep" "$reason" "$outcome" "$process" "$outcome_reason" "$process_reason"
+    record "$scenario" "$run" "$verdict" "$work/metrics.json" "$keep" "$reason" "$outcome" "$process" "$outcome_reason" "$process_reason" "$incidents_file"
     printf '%-14s %-4s %-8s %-9s %8s %8s %9s %6s  %s\n' "$scenario" "$run" "$verdict" "$(mark "$outcome")/$(mark "$process")" "${duration:-?}s" "${cost:-?}\$" "${peak:-?}" "${denials:-?}" "$keep"
     [ -z "$outcome_reason" ] || echo "    ✗ résultat : $outcome_reason"
     [ -z "$process_reason" ] || [ "$process_reason" = "$outcome_reason" ] || echo "    ✗ processus : $process_reason"
     [ "$verdict" != ERREUR ] || [ -z "$reason" ] || echo "    ✗ $reason"
+    if [ -f "$incidents_file" ]; then
+      node -e 'for (const l of require("fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean)) console.log(`    ⚑ incident : ${JSON.parse(l).message}`)' "$incidents_file" || true
+    fi
     [ -n "$keep" ] || rm -rf "$work"
   done
 done

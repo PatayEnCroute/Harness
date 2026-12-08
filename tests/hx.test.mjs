@@ -37,6 +37,9 @@ import {
   worktreeStatus,
   claudeCodeCheck,
   sandboxCheck,
+  INCIDENT_MAX_LENGTH,
+  readIncidents,
+  recordIncident,
 } from '../template/.harness/hx.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1003,5 +1006,62 @@ describe('confidence : livraison automatique d\'un run terminé', () => {
     assert.equal(errors({ auto: 'oui' }).length, 1);
     assert.equal(errors({ min_confidence: 101 }).length, 1);
     assert.equal(errors('x').length, 1);
+  });
+});
+
+describe('incident : environnement cassé signalé par l\'agent', () => {
+  const quiet = (fn) => {
+    const { log, error } = console;
+    const out = [];
+    console.log = (...a) => out.push(a.join(' '));
+    console.error = (...a) => out.push(a.join(' '));
+    try {
+      return { code: fn(), out: out.join('\n') };
+    } finally {
+      Object.assign(console, { log, error });
+    }
+  };
+  const repoWithWorktree = () => {
+    const root = tempProject(defaultConfig());
+    const git = (...args) => spawnSync('git', ['-c', 'user.email=e@x', '-c', 'user.name=e', ...args], { cwd: root, encoding: 'utf8' });
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-qm', 'initial');
+    return { root, git };
+  };
+
+  test('consigné hors de l\'arbre de travail, partagé par les worktrees, sur une ligne et tronqué', () => {
+    const { root, git } = repoWithWorktree();
+    const r = quiet(() => main(['incident', 'permission', 'refusée :\n', 'EnterWorktree', '--change', 'add-mult'], root));
+    assert.equal(r.code, 0);
+    assert.match(r.out, /Incident consigné/);
+    assert.match(r.out, /personne ne répondra/);
+    assert.equal(git('status', '--porcelain').stdout, '', 'rien dans l\'arbre de travail');
+    const other = path.join(path.dirname(root), `${path.basename(root)}-wt`);
+    git('worktree', 'add', '-q', '-b', 'run', other);
+    const [entry] = readIncidents(other);
+    assert.equal(entry.message, 'permission refusée : EnterWorktree');
+    assert.equal(entry.change, 'add-mult');
+    assert.equal(entry.branch, 'main');
+    recordIncident(other, 'x'.repeat(2000));
+    assert.equal(readIncidents(root).length, 2);
+    assert.equal(readIncidents(root)[1].message.length, INCIDENT_MAX_LENGTH);
+    assert.equal(readIncidents(root)[1].branch, 'run');
+  });
+
+  test('--list, --clear, message absent, hors d\'un dépôt git ; hx status les signale', () => {
+    const { root } = repoWithWorktree();
+    assert.match(quiet(() => main(['incident', '--list'], root)).out, /aucun incident/);
+    assert.equal(quiet(() => main(['incident'], root)).code, 2);
+    assert.equal(quiet(() => main(['incident', 'outil', '--change'], root)).code, 2);
+    quiet(() => main(['incident', 'uvx absent'], root));
+    assert.match(quiet(() => main(['incident', '--list'], root)).out, /1 signalé\(s\)\n- .* : uvx absent/);
+    assert.match(quiet(() => main(['status'], root)).out, /Incidents d'environnement signalés : 1/);
+    assert.match(quiet(() => main(['incident', '--clear'], root)).out, /1 incident\(s\) effacé\(s\)/);
+    assert.deepEqual(readIncidents(root), []);
+    assert.doesNotMatch(quiet(() => main(['status'], root)).out, /Incidents/);
+    const bare = tempProject(defaultConfig());
+    assert.throws(() => recordIncident(bare, 'x'), /hors d'un dépôt git/);
+    assert.deepEqual(readIncidents(bare), []);
   });
 });

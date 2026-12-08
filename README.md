@@ -203,7 +203,7 @@ flowchart LR
 | **4 rules** | `openspec` · `testing` · `architecture` (feature-first, proportionnée) · `comments` (aucun par défaut, liste fermée d'exceptions) |
 | **5 hooks** | `SessionStart` : prochaine action de chaque change · `UserPromptSubmit` : ton « livre <change> » noté comme un clic · `PreToolUse` : rappel sur un fichier sensible, `/hx-ship` refusé à Claude sans ta décision (clic « livrer » ou « livre <change> ») ni indice suffisant · `PostToolUse` : lint du fichier édité, réponse à « Livraison » notée · `Stop` : contrôles rapides et chemins protégés avant de rendre la main |
 | **Autres harness** (si `tools`) | `AGENTS.md` · `.codex/` · `.opencode/` · `.agents/` · `.dsh/`, générés par `hx adapters` ([détail](#autres-harness)) |
-| **CLI `hx`** | `check` (openspec, archives, pistes, trace `@scenario`, lint, typecheck, arch, test) · `run` (une commande du contrat) · `status` (état des runs) · `confidence` (livraison automatique) · `ship-gate` (garde de livraison) · `worktree` · `doctor` · `adapters` (fichiers des autres harness) · `stats` (mesures d'élagage) · `trace` · `detect` · `migrate` · `openspec` (version épinglée) |
+| **CLI `hx`** | `check` (openspec, archives, pistes, trace `@scenario`, lint, typecheck, arch, test) · `run` (une commande du contrat) · `status` (état des runs) · `confidence` (livraison automatique) · `ship-gate` (garde de livraison) · `incident` (environnement cassé signalé par l'agent, montré à la session suivante) · `worktree` · `doctor` · `adapters` (fichiers des autres harness) · `stats` (mesures d'élagage) · `trace` · `detect` · `migrate` · `openspec` (version épinglée) |
 
 <details>
 <summary><b>Permissions</b> : pourquoi aucune confirmation n'est imposée</summary>

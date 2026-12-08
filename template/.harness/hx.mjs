@@ -23,7 +23,7 @@ const LOCAL_SETTINGS = '.claude/settings.local.json';
 // Dossiers des autres harness, générés par `hx adapters` (adapters.mjs).
 const ADAPTER_DIRS = ['.codex', '.agents', '.opencode', '.dsh'];
 
-const VALUE_FLAGS = new Set(['file', 'component', 'path', 'branch', 'since', 'tools']);
+const VALUE_FLAGS = new Set(['file', 'component', 'path', 'branch', 'since', 'tools', 'change']);
 const TAIL_LINES = 60;
 const IGNORED_DIRS = new Set([
   'node_modules', 'bower_components', 'vendor', 'dist', 'build', 'out', 'target', 'bin', 'obj',
@@ -949,6 +949,50 @@ export function formatStatus(trees) {
   ]).join('\n');
 }
 
+// Incidents d'environnement signalés par l'agent (hx incident) : commande refusée, outil absent, permission
+// impossible. Rangés dans le dépôt git commun, hors de l'arbre de travail : partagés par tous les worktrees, jamais
+// commités, gardés d'une session à l'autre jusqu'à ce que l'utilisateur les traite (hx incident --clear).
+export const INCIDENTS_FILE = path.join('hx', 'incidents.jsonl');
+export const INCIDENT_MAX_LENGTH = 500;
+
+export function incidentsPath(root) {
+  const r = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' });
+  return r.status === 0 && r.stdout.trim() ? path.join(r.stdout.trim(), INCIDENTS_FILE) : null;
+}
+
+export function readIncidents(root) {
+  const file = incidentsPath(root);
+  if (!file) return [];
+  return readText(file).split('\n').flatMap((line) => {
+    try {
+      const entry = JSON.parse(line);
+      return entry && typeof entry.message === 'string' ? [entry] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Une ligne par signalement : date, branche, change éventuel, message sur une ligne et tronqué.
+export function recordIncident(root, message, { change, now = new Date() } = {}) {
+  const file = incidentsPath(root);
+  if (!file) throw new Error('hors d\'un dépôt git : incident non consigné');
+  const text = String(message).replace(/\s+/g, ' ').trim();
+  const entry = {
+    at: now.toISOString(),
+    branch: spawnSync('git', ['branch', '--show-current'], { cwd: root, encoding: 'utf8' }).stdout?.trim() || null,
+    ...(change ? { change } : {}),
+    message: text.length > INCIDENT_MAX_LENGTH ? `${text.slice(0, INCIDENT_MAX_LENGTH - 1)}…` : text,
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  return entry;
+}
+
+export function formatIncident(entry) {
+  return `${entry.at.slice(0, 16).replace('T', ' ')}${entry.branch ? ` · ${entry.branch}` : ''}${entry.change ? ` · ${entry.change}` : ''} : ${entry.message}`;
+}
+
 // Mesures de la revue d'élagage (docs/elagage.md), écrites dans .openspec.yaml par hx-triage (porte) et hx-review.
 // Une clé absente veut dire « non mesuré » (étape non passée, ou change antérieur), jamais zéro.
 export const METRICS = [
@@ -1570,7 +1614,37 @@ function cmdWorktree(root, args) {
 function cmdStatus(root, args) {
   const trees = worktreeStatus(root);
   if (parseFlags(args).json) console.log(JSON.stringify(trees, null, 2));
-  else console.log(`hx status\n${formatStatus(trees)}`);
+  else {
+    const incidents = readIncidents(root);
+    console.log(`hx status\n${formatStatus(trees)}${incidents.length ? `\n\nIncidents d'environnement signalés : ${incidents.length} (node .harness/hx.mjs incident --list)` : ''}`);
+  }
+  return 0;
+}
+
+function cmdIncident(root, args) {
+  const opts = parseFlags(args);
+  if (missingValue(opts)) return 2;
+  if (opts.list) {
+    const incidents = readIncidents(root);
+    if (opts.json) console.log(JSON.stringify(incidents, null, 2));
+    else console.log(incidents.length ? `hx incident : ${incidents.length} signalé(s)\n${incidents.map((e) => `- ${formatIncident(e)}`).join('\n')}` : 'hx incident : aucun incident signalé');
+    return 0;
+  }
+  if (opts.clear) {
+    const count = readIncidents(root).length;
+    const file = incidentsPath(root);
+    if (file) fs.rmSync(file, { force: true });
+    console.log(`hx incident : ${count} incident(s) effacé(s)`);
+    return 0;
+  }
+  const message = opts._.join(' ').trim();
+  if (!message) {
+    console.error('usage : hx incident "<ce qui est cassé>" [--change <nom>] · hx incident --list [--json] · hx incident --clear');
+    return 2;
+  }
+  recordIncident(root, message, { change: opts.change });
+  // Accusé de réception fixe : personne ne répond pendant un run, l'agent ne doit pas attendre de réponse.
+  console.log("Incident consigné. L'utilisateur le verra au démarrage de sa prochaine session et dans hx status ; personne ne répondra pendant ce travail. Continue si la suite ne dépend pas de ce qui est cassé, sans contourner un contrôle ; sinon arrête-toi et dis ce qui bloque (rapport « Bloqué » pendant un run).");
   return 0;
 }
 
@@ -1698,6 +1772,9 @@ const HELP = `hx : contrat de commandes du harness
   hx worktree <change> [--path <dossier>] [--branch <nom>]
                       branche + worktree frère pour le run d'un change validé (y déplace et commite le change s'il est nouveau)
   hx status [--json]  changes en cours de chaque worktree : piste, étape (cadrage, run, rapport), tâches
+  hx incident "<ce qui est cassé>" [--change <nom>] · --list [--json] · --clear
+                      consigne un environnement cassé (commande refusée, outil absent, permission impossible),
+                      sans valeur secrète ni contenu de fichier ; vu au démarrage de session et dans hx status
   hx stats [--since AAAA-MM-JJ] [--json]
                       mesures d'élagage des changes archivés (porte, contre-relecture, revue)
   hx confidence [<change>] [--json]
@@ -1728,6 +1805,7 @@ export function main(argv = process.argv.slice(2), root = path.resolve(path.dirn
     case 'worktree': return cmdWorktree(root, rest);
     case 'status': return cmdStatus(root, rest);
     case 'stats': return cmdStats(root, rest);
+    case 'incident': return cmdIncident(root, rest);
     case 'confidence': return cmdConfidence(root, rest);
     case 'openspec': return cmdOpenspec(root, rest);
     case undefined: case 'help': case '--help': case '-h':

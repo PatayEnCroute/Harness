@@ -16,6 +16,7 @@ import {
   adaptersDrift,
   confidence,
   execute,
+  formatIncident,
   grantShipPass,
   noteShipDecision,
   findComponentForFile,
@@ -25,6 +26,7 @@ import {
   nextAction,
   pinnedOpenspec,
   readChangeMeta,
+  readIncidents,
   readText,
   readVersions,
   reportVerdict,
@@ -226,6 +228,10 @@ export function sessionStart(root, input, env = process.env) {
   if (shipped.length) lines.push(`- Worktrees livrés : ${shipped.join(' ; ')}.`);
   if (here?.main && trees.some((tree) => tree.shipped === 'mergé')) {
     lines.push("  Au premier échange, propose en choix cliquable « Capitaliser et nettoyer » : git pull, hx-learn, puis pour chaque worktree mergé git worktree remove <dossier> et git branch -d <branche>.");
+  }
+  const incidents = readIncidents(root);
+  if (incidents.length) {
+    lines.push(`- ${incidents.length} incident(s) d'environnement signalé(s) par un agent, le dernier : ${formatIncident(incidents.at(-1))}. Au premier échange, dis-les à l'utilisateur (node .harness/hx.mjs incident --list) ; une fois traités, propose de les effacer (incident --clear).`);
   }
   const stale = adaptersDrift(root);
   if (stale.length) lines.push(`- Fichiers des autres harness périmés (${stale.slice(0, 3).join(', ')}${stale.length > 3 ? '…' : ''}) : lance node .harness/hx.mjs adapters, puis commite.`);

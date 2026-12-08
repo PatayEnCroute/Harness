@@ -83,6 +83,7 @@ Contrôles déterministes, quasi gratuits et indépendants du modèle, ou outils
 | `hx check`, `hx trace`, pistes, archives | Specs et code ne divergent pas |
 | `hx worktree` | Deux changes ne se gênent pas dans un même dossier |
 | `hx status` | L'utilisateur ne perd pas le fil des runs en cours |
+| `hx incident` | Un environnement cassé pendant un run se voit, au lieu d'être contourné ou découvert après coup |
 | `hx confidence` + garde de `PreToolUse` | La livraison seule dépend de faits (fichiers, git), pas de l'avis de l'agent qui a codé |
 | Version minimale de Claude Code, contrôle du sandbox (`hx doctor`) | Un run autonome ne tourne pas sur une version aux failles connues, ni sans isolation à l'insu de l'utilisateur. Minimum à relever à chaque nouvel avis de sécurité. |
 | Hook `Stop` (chemins protégés) | Une protection contournée par Bash (`cd`, script) se voit quand même |
@@ -126,6 +127,7 @@ On n'ajoute un composant que si l'usage en montre le besoin.
 | 2026-11-10 | Génération multi-outils (Codex, OpenCode, Antigravity, DeepSeek Harness) | **Construite** : un deuxième outil est utilisé, la révision d'ADR-002 est déclenchée. Source unique `.claude/`, fichiers générés par `hx adapters`. À retirer harness par harness s'il n'est plus utilisé. | [ADR-005](adr/005-autres-harness-generes.md), [`parite.md`](parite.md), job CI `parity` |
 | 2026-12-08 | Article « Unhobbling agent harnesses » (Anthropic) | **Rien n'est retiré, quatre A/B ouverts** : délégation et relecture par tâche de `hx-implement` (signal de réouverture atteint), relecture complète de `hx-review --pr`, rule `comments` (« par défaut, aucun » est l'exemple que l'article réfute), rituels « Loi » et tables « Pièges ». Avant eux : notation des evals séparée en résultat et processus, limites montrées à l'agent, canal de signalement d'incident. | [`debrider-le-harness-2026-12.md`](research/debrider-le-harness-2026-12.md) |
 | 2026-12-08 | Notation des evals séparée en résultat et processus | **Fait** : chaque `grade.sh` a deux sections notées séparément ; l'élagage décide sur le résultat et le coût. Les campagnes antérieures n'ont que le taux complet : les A/B ouverts le même jour se mesurent avec la nouvelle notation. Aucune campagne relancée (pas de mesure nouvelle). | [`evals/README.md`](../evals/README.md), [`tests/evals.test.mjs`](../tests/evals.test.mjs) |
+| 2026-12-08 | Limites montrées à l'agent et canal d'incident (`hx incident`) | **Construit** (écart 6 de l'étude) : deux campagnes du 07/11 avaient été invalidées après coup par l'environnement (`EnterWorktree` impossible en `claude -p`, refus de permission). Les evals disent à l'agent leur délai et leur nombre de tours, et enregistrent ses signalements. Chez l'utilisateur, un incident consigné pendant un run est montré à la session suivante. Signal de retrait : aucun incident signalé sur un trimestre, ni en evals ni dans les projets. | [`debrider-le-harness-2026-12.md`](research/debrider-le-harness-2026-12.md), [`evals/README.md`](../evals/README.md) |
 
 <details>
 <summary><b>Réserves sur la ligne de base du 2026-10-18</b></summary>

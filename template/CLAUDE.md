@@ -21,7 +21,7 @@ N'appelle jamais directement l'outil de la stack pour installer, tester, linter 
 | Où en est chaque change, dans tous les worktrees | `node .harness/hx.mjs status` |
 | Le harness peut-il livrer seul ce change ? | `node .harness/hx.mjs confidence <change>` |
 
-Si une commande manque ou échoue pour une raison d'outillage, signale-le au lieu de la contourner.
+Si une commande manque ou échoue pour une raison d'outillage (commande refusée, outil absent, permission impossible), ne la contourne pas : consigne-le avec `node .harness/hx.mjs incident "<ce qui est cassé>"`, sans valeur secrète ni contenu de fichier. L'utilisateur le verra à sa prochaine session ; dis-le aussi dans ta réponse, ou dans le rapport de fin de run.
 
 ## Workflow : proportionné au risque
 
