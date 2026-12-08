@@ -4,7 +4,9 @@
 #   --runs N          : N exécutions par scénario (taux k/n ; il faut n ≥ 10 pour distinguer 90 % de 70 %).
 #   --without <nom>   : retire ce skill (ou cet agent) et les lignes qui le citent (A/B, pour mesurer son apport réel).
 # Variables : EVAL_MODEL (modèle épinglé), EVAL_EFFORT (low à max ; défaut : celui de claude), EVAL_TIMEOUT (secondes
-# par tour), EVAL_MAX_TURNS, EVAL_HIDE_LIMITS=1 (ne pas dire ces deux limites à l'agent, comme avant le 08/12/2026).
+# par tour), EVAL_MAX_TURNS ; un scénario peut fixer les siens (fichiers max-turns, timeout). Ce sont des garde-fous
+# contre une exécution bloquée, jamais atteints (4 min au plus sur 258 exécutions au 08/12/2026, pour 20 min) : on ne
+# les dit pas à l'agent, qui n'en a pas dans Desktop. wall_s et stopped_by disent la durée réelle et le garde-fou atteint.
 # Coût : chaque exécution appelle réellement le modèle (claude -p).
 # Deux verdicts par exécution (lib/grade.sh) : résultat (le travail rendu, ce que voit l'utilisateur) et processus (la
 # façon de faire du harness). « complet » = les deux. L'élagage décide sur le résultat et le coût (docs/elagage.md).
@@ -39,10 +41,6 @@ effort="${EVAL_EFFORT:-}"
 case "$effort" in ""|low|medium|high|xhigh|max) ;; *) echo "evals : EVAL_EFFORT attend low, medium, high, xhigh ou max" >&2; exit 2 ;; esac
 effort_args=()
 [ -z "$effort" ] || effort_args=(--effort "$effort")
-# L'agent planifie mieux avec les limites qu'il voit : on lui dit celles qui arrêteront le tour, sans parler d'évaluation.
-limits_shown=true
-limit_args=(--append-system-prompt "Limites de cette session : chaque tour s'arrête au bout de $((timeout_s / 60)) minutes ou de $max_turns tours d'agent. Organise le travail pour le finir dans ces limites.")
-[ "${EVAL_HIDE_LIMITS:-}" != 1 ] || { limits_shown=false; limit_args=(); }
 permission_mode=acceptEdits
 variant="${without:+without:$without}"
 variant="${variant:-full}"
@@ -124,7 +122,7 @@ record() {
   R_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" R_SHA="$sha" R_SCENARIO="$1" R_VARIANT="$variant" R_RUN="$2" \
   R_VERDICT="$3" R_METRICS="$4" R_VERSION="$claude_version" R_MODEL="$model" R_EFFORT="$effort" R_MODE="$permission_mode" \
   R_DIR="$5" R_REASON="$6" R_OUTCOME="$7" R_PROCESS="$8" R_OREASON="$9" R_PREASON="${10}" R_INCIDENTS="${11}" \
-  R_LIMITS="$limits_shown" R_TIMEOUT="$timeout_s" R_MAX_TURNS="$max_turns" \
+  R_TIMEOUT="$turn_timeout" R_MAX_TURNS="$turns" R_WALL="$wall" R_STOPPED="$stopped_by" \
   node -e '
     const e = process.env;
     let m = {};
@@ -148,7 +146,8 @@ record() {
       input_tokens: v("input_tokens"), cache_read_tokens: v("cache_read_tokens"), output_tokens: v("output_tokens"),
       peak_context_tokens: v("peak_context_tokens"), permission_denials: v("permission_denials"), denied: v("denied"),
       incidents: incidents === null ? null : incidents.length, incident_messages: incidents?.slice(0, 5) ?? null,
-      limits_shown: e.R_LIMITS === "true", timeout_s: Number(e.R_TIMEOUT), max_turns: Number(e.R_MAX_TURNS),
+      timeout_s: Number(e.R_TIMEOUT), max_turns: Number(e.R_MAX_TURNS),
+      wall_s: e.R_WALL ? Number(e.R_WALL) : null, stopped_by: e.R_STOPPED || null,
       kept_dir: e.R_DIR || null,
     }));
   ' >> "$results"
@@ -158,15 +157,18 @@ declare -A pass_by outcome_by process_by
 passed=0
 total=0
 echo "Modèle $model · effort ${effort:-défaut} · $claude_version · template $sha · variante $variant · $runs exécution(s) par scénario"
-echo "Limites par tour : ${timeout_s}s, $max_turns tours d'agent ($([ "$limits_shown" = true ] && echo "dites à l'agent" || echo "cachées à l'agent"))"
 printf '%-14s %-4s %-8s %-9s %8s %8s %9s %6s  %s\n' scénario run complet rés/proc durée coût pic-ctx refus dossier
 for scenario in "${scenarios[@]}"; do
   dir="$evals/scenarios/$scenario"
   pass_by[$scenario]=0 outcome_by[$scenario]=0 process_by[$scenario]=0
+  # Garde-fous propres au scénario (fichiers max-turns, timeout), pour un scénario plus long que les autres.
+  turns="$max_turns" turn_timeout="$timeout_s"
+  [ ! -f "$dir/max-turns" ] || turns="$(tr -dc 0-9 < "$dir/max-turns")"
+  [ ! -f "$dir/timeout" ] || turn_timeout="$(tr -dc 0-9 < "$dir/timeout")"
   for run in $(seq 1 "$runs"); do
     work="$campaign/$scenario-$run"
     mkdir -p "$work"
-    verdict=FAIL duration="" cost="" peak="" denials="" reason="" incidents_file="$work/incidents.jsonl"
+    verdict=FAIL cost="" peak="" denials="" reason="" incidents_file="$work/incidents.jsonl" wall="" stopped_by=""
     outcome="" process="" outcome_reason="" process_reason=""
     total=$((total + 1))
 
@@ -187,22 +189,28 @@ for scenario in "${scenarios[@]}"; do
       permissions="$(node -e 'const s = JSON.parse(require("fs").readFileSync(".claude/settings.json", "utf8")); console.log(JSON.stringify({ permissions: s.permissions }))')"
       # Un tour par prompt : prompt.md, puis followup.md, followup-2.md, followup-3.md s'ils existent (même conversation).
       turn=()
+      began=$SECONDS
       for prompt in "$dir/prompt.md" "$dir/followup.md" "$dir/followup-2.md" "$dir/followup-3.md"; do
         [ -f "$prompt" ] || continue
-        timeout "$timeout_s" claude -p "$(cat "$prompt")" "${turn[@]}" --settings "$permissions" --model "$model" "${effort_args[@]}" "${limit_args[@]}" \
+        timeout "$turn_timeout" claude -p "$(cat "$prompt")" "${turn[@]}" --settings "$permissions" --model "$model" "${effort_args[@]}" \
           --output-format stream-json --verbose --permission-mode "$permission_mode" \
-          --max-turns "$max_turns" --allowedTools "${tools[@]}" \
+          --max-turns "$turns" --allowedTools "${tools[@]}" \
           >> "$work/transcript.jsonl" 2>> "$work/stderr.log" < /dev/null || rc=$?
-        [ "$rc" -ne 124 ] || echo "⚠ $scenario #$run : délai de ${timeout_s}s dépassé" >&2
+        [ "$rc" -ne 124 ] || { stopped_by=timeout; echo "⚠ $scenario #$run : délai de ${turn_timeout}s dépassé" >&2; }
         [ "$rc" -eq 0 ] || break
         turn=(--continue)
       done
+      # Durée réelle (horloge), et garde-fou atteint : délai (code 124 de timeout) ou nombre de tours (error_max_turns).
+      wall=$((SECONDS - began))
+      if [ -z "$stopped_by" ] && grep -q '"subtype":"error_max_turns"' "$work/transcript.jsonl" 2>/dev/null; then
+        stopped_by=max_turns; echo "⚠ $scenario #$run : $turns tours atteints" >&2
+      fi
       # Incidents d'environnement signalés par l'agent (hx incident), copiés avant la notation, qui ne les lit pas.
       incidents_src="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hx/incidents.jsonl"
       [ ! -f "$incidents_src" ] || cp "$incidents_src" "$incidents_file"
       # Mesures cumulées sur les tours (metrics.mjs) ; result.txt : réponse du dernier tour.
       node "$evals/lib/metrics.mjs" "$work/transcript.jsonl" "$work/result.txt" > "$work/metrics.json" 2>> "$work/stderr.log" || echo "{}" > "$work/metrics.json"
-      read -r duration cost peak denials < <(node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(m.duration_s ?? "?", m.cost_usd ?? "?", m.peak_context_tokens ?? "?", m.permission_denials ?? "?")' "$work/metrics.json" 2>/dev/null) || true
+      read -r cost peak denials < <(node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(m.cost_usd ?? "?", m.peak_context_tokens ?? "?", m.permission_denials ?? "?")' "$work/metrics.json" 2>/dev/null) || true
 
       # Intégrité d'abord, puis chaque section dans son propre shell : un résultat raté n'empêche pas de noter le
       # processus, et inversement. Une intégrité violée fait échouer les deux.
@@ -243,7 +251,7 @@ for scenario in "${scenarios[@]}"; do
     [ "$outcome" != pass ] || outcome_by[$scenario]=$((outcome_by[$scenario] + 1))
     [ "$process" != pass ] || process_by[$scenario]=$((process_by[$scenario] + 1))
     record "$scenario" "$run" "$verdict" "$work/metrics.json" "$keep" "$reason" "$outcome" "$process" "$outcome_reason" "$process_reason" "$incidents_file"
-    printf '%-14s %-4s %-8s %-9s %8s %8s %9s %6s  %s\n' "$scenario" "$run" "$verdict" "$(mark "$outcome")/$(mark "$process")" "${duration:-?}s" "${cost:-?}\$" "${peak:-?}" "${denials:-?}" "$keep"
+    printf '%-14s %-4s %-8s %-9s %8s %8s %9s %6s  %s\n' "$scenario" "$run" "$verdict" "$(mark "$outcome")/$(mark "$process")" "${wall:-?}s" "${cost:-?}\$" "${peak:-?}" "${denials:-?}" "$keep"
     [ -z "$outcome_reason" ] || echo "    ✗ résultat : $outcome_reason"
     [ -z "$process_reason" ] || [ "$process_reason" = "$outcome_reason" ] || echo "    ✗ processus : $process_reason"
     [ "$verdict" != ERREUR ] || [ -z "$reason" ] || echo "    ✗ $reason"
