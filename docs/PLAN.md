@@ -62,7 +62,7 @@ flowchart LR
   TDD --> VS[hx-verify] --> CM([commit])
   T -->|M / L| C["hx-clarify<br/>si la demande est floue"] --> P["/opsx:propose<br/>(L : hx-architect + hx-adr)"]
   P --> G{{"Porte de cadrage<br/>contre-relecture · x-validated<br/>hx worktree"}}
-  G --> IM["hx-implement<br/>1 sous-agent / tâche"]
+  G --> IM["hx-implement<br/>boucle unique, TDD / tâche"]
   IM --> V["hx-verify<br/>preuves"]
   V --> RV["hx-review<br/>relecteurs indépendants"]
   RV --> HC{"hx confidence<br/>M · ship.auto · score ≥ seuil"}
@@ -185,7 +185,7 @@ Projet existant : les rules de stack viennent des conventions observées dans le
 | `hx-triage` | Classer en S/M/L ; porte de cadrage (choix cliquable) ; run dans la session si elle est dans un worktree |
 | `hx-clarify` | ≤ 5 questions avant la proposition |
 | `hx-tdd` · `hx-debug` | Rouge → vert → refactor · reproduire → isoler → corriger |
-| `hx-implement` | Une tâche = un sous-agent ; exige `x-validated` ; enchaîne le run |
+| `hx-implement` | Boucle unique, TDD et commit par tâche, relecture indépendante à la fin (`hx-review`) ; exige `x-validated` ; enchaîne le run |
 | `hx-verify` | Aucune fin déclarée sans preuve fraîche |
 | `hx-review` | Relecteurs en parallèle, filtre des faux positifs, rapport `run-report.md`, boucle de correction si le score est sous le seuil mais atteignable ; `--pr` : revue publiée en commentaire de PR |
 | `hx-ship` | Base reprise, archive en dernier commit, PR, suivi CI ; lancé par un clic « livrer » de l'utilisateur, ou seul si `hx confidence` l'autorise |
@@ -438,7 +438,7 @@ Les scripts `hx` sont en `.mjs` sans dépendance (OpenSpec impose déjà Node �
 |---|---|---|
 | `hx-triage` | **Gardé** : sans lui, 0/10 sur `gate-stops` avec les deux modèles | — |
 | `hx-tdd` | Gardé sur l'ancien `tdd-s` ; sur la piste S, les bugs vont à `hx-debug` et le comportement nouveau en M | re-mesurer sur le nouveau `tdd-s` (correctif) |
-| `hx-implement` | **Candidat au repli** : Opus 10/10 avec et sans, coût ×2,2 avec | confirmer sur Sonnet, puis sur un change de 5 tâches liées ou plus |
+| `hx-implement` | **Replié en boucle unique le 09/12/2026** : `implement-m5` Sonnet, 10/10 contre 9/10, coût −51 % | mesurer Opus (`--variant sous-agent-par-tache`) |
 | Hook `PostToolUse` | Non mesurable : aucun `lint-file` dans les projets de démo | scénario avec un vrai linter |
 
 **Décision (07/11/2026)** : rien n'est retiré. L'utilisateur garde `hx-implement`, `hx-tdd` et le hook `PostToolUse` malgré les questions ouvertes ci-dessus ; elles reviendront à la prochaine revue d'élagage (nouvelle génération de modèles, ou au plus tard dans un trimestre). Le gel des nouvelles fonctions est levé.

@@ -293,7 +293,7 @@ export function userPromptSubmit(root, input) {
 // Skills installés par OpenSpec qui court-circuitent le workflow du harness (réécrits par `openspec update` : on ne les modifie pas).
 // Refusés avec l'alternative : Claude bascule seul, sans solliciter l'utilisateur, qui garde /opsx:apply.
 const REDIRECTED_SKILLS = {
-  'openspec-apply-change': 'Le harness implémente un change avec hx-implement (sous-agent neuf par tâche, revue de conformité, preuve). Pour openspec-apply-change, l\'utilisateur lance /opsx:apply lui-même.',
+  'openspec-apply-change': 'Le harness implémente un change avec hx-implement (TDD par tâche, journal de run, preuve, relecture indépendante à la fin). Pour openspec-apply-change, l\'utilisateur lance /opsx:apply lui-même.',
 };
 
 // /hx-ship lancé par Claude (outil Skill) sans décision de livrer de l'utilisateur (clic ou message) : livraison automatique, permise

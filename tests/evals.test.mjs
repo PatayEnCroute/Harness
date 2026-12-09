@@ -475,26 +475,29 @@ describe('evals : résultat et processus notés séparément', { skip: !BASH && 
   });
 });
 
-// Variante A/B « boucle unique » de hx-implement : seule la boucle par tâche change. Préparation, porte, journal de
-// run et enchaînement final restent ceux du skill réel, sinon l'A/B mesure autre chose que la délégation par tâche.
-describe('evals : variante boucle-unique', () => {
+// hx-implement est une boucle unique (adoptée le 09/12/2026, docs/elagage.md) ; la variante A/B
+// « sous-agent-par-tache » garde l'ancienne boucle pour la re-mesurer (Opus). Seule la boucle par tâche diffère :
+// préparation, porte, journal de run et arrêts restent ceux du skill réel, sinon l'A/B mesure autre chose.
+describe('evals : variante sous-agent-par-tache', () => {
   const repo = path.resolve(lib, '..', '..');
   const read = (rel) => fs.readFileSync(path.join(repo, rel), 'utf8');
   const skill = read('template/.claude/skills/hx-implement/SKILL.md');
-  const variant = read('evals/variants/boucle-unique/.claude/skills/hx-implement/SKILL.md');
+  const variant = read('evals/variants/sous-agent-par-tache/.claude/skills/hx-implement/SKILL.md');
   const part = (text, from, to) => text.slice(text.indexOf(from), to ? text.indexOf(to) : undefined);
 
-  test('mêmes préparation, journal de run, enchaînement et arrêts que le skill réel', () => {
+  test('mêmes préparation, journal de run et arrêts que le skill réel', () => {
     assert.equal(part(variant, '## Préparer', '## Boucle'), part(skill, '## Préparer', '## Boucle'));
     assert.equal(part(variant, '### Journal de run', '## Arrêts'), part(skill, '### Journal de run', '## Arrêts'));
     const stops = (t) => part(t, '## Arrêts', '## Règles').split('\n').filter((l) => !/échecs sur une même tâche|trois approches/.test(l));
     assert.deepEqual(stops(variant), stops(skill));
   });
 
-  test('ni sous-agent ni relecture par tâche ; la relecture indépendante reste à la fin', () => {
-    const loop = part(variant, '## Boucle', '### Journal de run');
-    assert.doesNotMatch(loop, /hx-spec-reviewer/);
-    assert.match(loop, /Tu réalises les tâches toi-même/);
-    assert.match(variant, /hx-review` relit le change entier/);
+  test('le skill réel code dans la session et relit à la fin ; la variante délègue et relit chaque tâche', () => {
+    const loop = (t) => part(t, '## Boucle', '### Journal de run');
+    assert.doesNotMatch(loop(skill), /hx-spec-reviewer/);
+    assert.match(loop(skill), /Tu réalises les tâches toi-même/);
+    assert.match(skill, /hx-review` relit le change entier/);
+    assert.match(loop(variant), /Lance \*\*`hx-implementer`\*\*/);
+    assert.match(loop(variant), /hx-spec-reviewer/);
   });
 });

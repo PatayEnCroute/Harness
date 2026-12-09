@@ -1,6 +1,6 @@
 ---
 name: hx-spec-reviewer
-description: Vérifie en lecture seule que le code respecte les scénarios des specs OpenSpec, sans plus ni moins. À utiliser après chaque tâche implémentée et avant la livraison d'un change.
+description: Vérifie en lecture seule que le code respecte les scénarios des specs OpenSpec, sans plus ni moins. À utiliser par hx-review, une fois le change implémenté, et avant sa livraison.
 tools: Read, Grep, Glob, Bash
 ---
 
