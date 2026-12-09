@@ -318,10 +318,32 @@ describe('CI : actions épinglées par SHA de commit', () => {
     });
   }
 
-  test('le workflow livré épingle les mêmes SHA que la CI du repo (seule celle-ci est vue par Dependabot)', () => {
-    const shas = (file) => new Map(pins(file).map(([, ref]) => ref.split('@')));
-    const ci = shas(path.join(repo, '.github', 'workflows', 'ci.yml'));
-    for (const [action, sha] of shas(path.join(shipped, 'workflows', 'hx-check.yml.jinja'))) assert.equal(sha, ci.get(action), action);
+  test('les workflows livrés épinglent les mêmes SHA que la CI du repo (seule celle-ci est vue par Dependabot)', async () => {
+    const { CI, pins: pinsOf, shippedFiles, sync } = await import(pathToFileURL(path.join(repo, 'scripts', 'sync-pins.mjs')).href);
+    const ci = pinsOf(read(CI));
+    const files = shippedFiles();
+    assert.ok(files.some((f) => f.endsWith('hx-check.yml.jinja')), 'hx-check.yml.jinja couvert');
+    for (const file of files) {
+      const { text, unknown } = sync(read(file), ci);
+      assert.deepEqual(unknown, [], `${path.relative(repo, file)} : action absente de ci.yml`);
+      assert.equal(text, read(file), `${path.relative(repo, file)} diverge de ci.yml : npm run sync-pins`);
+    }
+  });
+
+  test('sync-pins réécrit SHA et version, garde le reste de la ligne', async () => {
+    const { sync } = await import(pathToFileURL(path.join(repo, 'scripts', 'sync-pins.mjs')).href);
+    const ci = new Map([['actions/setup-node', `${'b'.repeat(40)} # v7.2.0`]]);
+    const before = `steps:\n      - uses: actions/setup-node@${'a'.repeat(40)} # v7.1.0\n        uses: ./.harness/ci/setup\n  - uses: actions/cache@${'c'.repeat(40)} # v1.0.0\n`;
+    const { text, unknown } = sync(before, ci);
+    assert.equal(text, before.replace(`${'a'.repeat(40)} # v7.1.0`, `${'b'.repeat(40)} # v7.2.0`));
+    assert.deepEqual(unknown, ['actions/cache']);
+  });
+
+  test('sync-pins aligne les majeures citées en doc sur la CI, sans toucher aux actions hors CI', async () => {
+    const { sync } = await import(pathToFileURL(path.join(repo, 'scripts', 'sync-pins.mjs')).href);
+    const ci = new Map([['astral-sh/setup-uv', `${'b'.repeat(40)} # v10.4.2`]]);
+    const { text } = sync('avec uv, `astral-sh/setup-uv@v7` ; Java : `actions/setup-java@v6`', ci);
+    assert.equal(text, 'avec uv, `astral-sh/setup-uv@v10` ; Java : `actions/setup-java@v6`');
   });
 
   test('Dependabot met à jour les actions, dans le repo et dans les projets générés', () => {

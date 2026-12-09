@@ -375,6 +375,7 @@ Harness/
 │   ├── openspec/config.yaml
 │   └── .github/          # si ci
 ├── scripts/parity.mjs    # tableau de parité des harness
+├── scripts/sync-pins.mjs # SHA d'actions du template alignés sur ci.yml
 ├── tests/                # unit, contrat, parité, e2e (5 stacks, 5 harness)
 ├── evals/
 └── docs/                 # PLAN, ADR, parité, élagage, research
