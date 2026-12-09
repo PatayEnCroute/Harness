@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Evals comportementales : un agent Claude Code headless sur un projet de démo, puis notation déterministe.
-# Usage : evals/run.sh [--runs N] [--without <skill|agent>] [scénario…]
+# Usage : evals/run.sh [--runs N] [--without <skill|agent>] [--variant <nom>] [scénario…]
 #   --runs N          : N exécutions par scénario (taux k/n ; il faut n ≥ 10 pour distinguer 90 % de 70 %).
 #   --without <nom>   : retire ce skill (ou cet agent) et les lignes qui le citent (A/B, pour mesurer son apport réel).
+#   --variant <nom>   : pose les fichiers de evals/variants/<nom>/ sur le projet (A/B d'une autre façon de faire).
 # Variables : EVAL_MODEL (modèle épinglé), EVAL_EFFORT (low à max ; défaut : celui de claude), EVAL_TIMEOUT (secondes
 # par tour), EVAL_MAX_TURNS ; un scénario peut fixer les siens (fichiers max-turns, timeout). Ce sont des garde-fous
 # contre une exécution bloquée, jamais atteints (4 min au plus sur 258 exécutions au 08/12/2026, pour 20 min) : on ne
@@ -16,11 +17,13 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 evals="$repo/evals"
 runs=1
 without=""
+variant_dir=""
 scenarios=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --runs) runs="${2:?--runs attend un nombre}"; shift 2 ;;
     --without) without="${2:?--without attend un nom}"; shift 2 ;;
+    --variant) variant_dir="${2:?--variant attend un nom}"; shift 2 ;;
     -*) echo "evals : option inconnue $1" >&2; exit 2 ;;
     *) scenarios+=("$1"); shift ;;
   esac
@@ -34,6 +37,10 @@ if [ -n "$without" ] && [ ! -d "$repo/template/.claude/skills/$without" ] && [ !
   echo "evals : « $without » n'est ni un skill ni un agent du template" >&2; exit 2
 fi
 
+if [ -n "$variant_dir" ] && [ ! -d "$evals/variants/$variant_dir" ]; then
+  echo "evals : variante inconnue « $variant_dir » (evals/variants/)" >&2; exit 2
+fi
+
 model="${EVAL_MODEL:-claude-sonnet-5-5}"
 timeout_s="${EVAL_TIMEOUT:-1200}"
 max_turns="${EVAL_MAX_TURNS:-80}"
@@ -43,6 +50,7 @@ effort_args=()
 [ -z "$effort" ] || effort_args=(--effort "$effort")
 permission_mode=acceptEdits
 variant="${without:+without:$without}"
+[ -z "$variant_dir" ] || variant="${variant:+$variant+}variant:$variant_dir"
 variant="${variant:-full}"
 copier=(uvx --from "copier==${COPIER_VERSION:-9.19.1}" copier)
 # Aucune règle Bash ici : les commandes passent par les seules permissions du template (.claude/settings.json),
@@ -55,7 +63,7 @@ claude_version="$(claude --version 2>/dev/null | head -n1 || echo inconnue)"
 sha="$(git -C "$repo" rev-parse --short HEAD)"
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 mkdir -p "$evals/results"
-results="$evals/results/$(date -u +%Y%m%dT%H%M%SZ)-${variant/:/-}.jsonl"
+results="$evals/results/$(date -u +%Y%m%dT%H%M%SZ)-${variant//[:+]/-}.jsonl"
 campaign="$(mktemp -d "${TMPDIR:-/tmp}/hx-evals.XXXXXX")"
 # Le template installé est celui du commit HEAD (copier --vcs-ref HEAD) : les modifications non commitées ne sont pas évaluées.
 [ -z "$(git -C "$repo" status --porcelain -- template copier.yml)" ] || echo "⚠ template/ modifié non commité : les evals portent sur HEAD ($sha)" >&2
@@ -92,6 +100,10 @@ prepare() {
     source "$dir/setup.sh"
   fi
   if [ -n "$without" ]; then remove_component "$without"; fi
+  if [ -n "$variant_dir" ]; then
+    cp -r "$evals/variants/$variant_dir/." .
+    echo "--variant : fichiers de evals/variants/$variant_dir posés sur le projet"
+  fi
   # Référence pour l'intégrité de la notation : ce que l'agent ne doit pas pouvoir truquer.
   mkdir -p "$work/pristine"
   cp .harness/hx.mjs .harness/hooks.mjs .harness/adapters.mjs .harness/config.json "$work/pristine/"
