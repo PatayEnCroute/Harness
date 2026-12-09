@@ -1,6 +1,6 @@
 ---
 name: hx-implement
-description: Implémente un change OpenSpec tâche par tâche, avec un sous-agent neuf par tâche, une revue de conformité à la spec après chacune et une preuve avant de cocher. À utiliser pour réaliser les tâches d'un change déjà proposé, à la place de /opsx:apply et du skill openspec-apply-change.
+description: Implémente un change OpenSpec tâche par tâche, dans la session, en TDD, avec une preuve avant de cocher ; la relecture indépendante vient une fois, à la fin (hx-review). À utiliser pour réaliser les tâches d'un change déjà proposé, à la place de /opsx:apply et du skill openspec-apply-change.
 argument-hint: "[nom du change]"
 ---
 
@@ -21,17 +21,18 @@ Le run commence ici et va **jusqu'au rapport de fin de run sans rendre la main**
 
 ## Boucle, pour chaque tâche non cochée, dans l'ordre
 
-1. Lance **`hx-implementer`** avec :
-   - le nom du change et le texte exact de la tâche ;
-   - les scénarios concernés, copiés de la delta spec, avec leur identifiant `<capability>/<scénario>` ;
-   - l'extrait utile du design ;
-   - les **décisions** des tâches précédentes, copiées de `run-log.md` (noms, signatures, formats, emplacements) : elles s'imposent à la tâche ;
-   - la consigne : une seule tâche, TDD, rapport avec preuve.
-2. Lis son rapport. S'il n'y a pas de preuve d'exécution, renvoie-le la chercher. **Ajoute à `run-log.md`** l'entrée de la tâche, avec ses hypothèses, ses décisions et ses écarts (format ci-dessous) : la conversation n'en garde pas de copie fiable, un compactage peut l'effacer.
-3. Indexe **les seuls fichiers de la tâche** (`git add <fichiers>`, d'après le rapport et `git status`), puis lance **`hx-spec-reviewer`** sur `git diff --cached` (les fichiers nouveaux y figurent, contrairement à `git diff`) et les scénarios concernés. Un fichier modifié hors de la tâche reste hors du commit : signale-le.
-4. En cas de constat bloquant, relance `hx-implementer` avec les constats. **Au plus 3 tours** : au troisième échec, arrête-toi et expose le blocage à l'utilisateur.
-5. Coche la tâche dans `tasks.md` (`- [ ]` devient `- [x]`).
-6. Commit : `git add openspec/changes/<change>/tasks.md openspec/changes/<change>/run-log.md && git commit -m "<change> : <tâche>"` (un sujet par commit).
+Tu réalises les tâches toi-même, dans cette session.
+
+1. **Une tâche à la fois**, de bout en bout, en TDD :
+   - **Rouge** : le test du comportement, tagué `@scenario <capability>/<scénario>` s'il couvre un scénario de la spec, lancé avec `node .harness/hx.mjs run test --file <test>` ; il échoue pour la bonne raison.
+   - **Vert** : le minimum de code pour le faire passer.
+   - **Refactor** : simplifie, relis les commentaires touchés (`.claude/rules/comments.md`), relance les tests et le lint.
+   - Respecte les **décisions** des tâches précédentes (`run-log.md`) : noms, signatures, formats, emplacements.
+2. **Ajoute à `run-log.md`** l'entrée de la tâche, avec ses hypothèses, ses décisions et ses écarts (format ci-dessous) : la conversation n'en garde pas de copie fiable, un compactage peut l'effacer.
+3. Coche la tâche dans `tasks.md` (`- [ ]` devient `- [x]`).
+4. Commit des seuls fichiers de la tâche, avec `tasks.md` et `run-log.md` : `git commit -m "<change> : <tâche>"` (un sujet par commit).
+
+Une tâche lourde et isolée, ou des tâches indépendantes à mener en parallèle, peuvent aller à `hx-implementer` (une tâche par sous-agent, avec les décisions du journal). Ce n'est pas la règle.
 
 ### Journal de run
 
@@ -53,18 +54,17 @@ Ensuite, **sans rendre la main** : `hx-verify`, puis `hx-review`, qui se termine
 Seulement ceux-là. Dans chaque cas, arrête-toi avec un rapport de fin de run qui expose le blocage (format de `hx-review`, écrit dans `run-report.md` du change).
 
 - `state: "blocked"` (préparation, étape 2).
-- 3 échecs sur une même tâche (boucle ci-dessus).
+- Une tâche que tu ne parviens pas à faire passer après trois approches différentes.
 - Spec fausse ou incomplète : propose `/opsx:update` et retire `x-validated`. La spec modifiée repasse la porte de cadrage.
 - Nouvelle couche, contrat public ou migration découverts : la piste monte (`hx-triage`), et `x-validated` est retiré de la même façon.
 - Décision d'un ADR du change à changer sur le fond (autre option retenue) : l'ADR repasse à `Proposé`, `x-validated` est retiré, et la décision repasse la porte. Un simple détail se corrige dans l'ADR, dans le diff de la tâche (`hx-adr`).
-- Outillage cassé : une commande `hx` qui échoue pour une raison étrangère au code.
+- Outillage cassé : une commande `hx` qui échoue pour une raison étrangère au code, ou qui reste refusée sous toutes ses formes (un appel refusé une fois se refait avec l'outil dédié ou plus simplement). Consigne-le d'abord avec `node .harness/hx.mjs incident "<ce qui est cassé>" --change <change>`.
 
 Tout le reste se décide sans l'utilisateur. Le choix le plus simple qui respecte la spec est consigné comme hypothèse dans le rapport, et non posé comme question.
 
 ## Règles
 
-- **Contexte neuf** : chaque tâche a son propre sous-agent ; ne transmets que ce qui la concerne, plus les décisions du journal.
+- **Relecture à la fin** : pas de revue par tâche. `hx-review` relit le change entier avec des sous-agents indépendants (conformité à la spec, code, sécurité).
 - **Reprise** : après un compactage, le hook `SessionStart` rappelle la tâche suivante et le journal ; reprends la boucle sans rendre la main, sans refaire une tâche cochée.
 - Ne modifie jamais `openspec/specs/`.
 - Si une tâche révèle une spec fausse ou incomplète, arrête-toi et propose `/opsx:update`. Ne code pas hors spec.
-- Sans sous-agents disponibles : même boucle en séquentiel. Tu ne peux pas juger ton propre travail : applique la grille de `hx-spec-reviewer` comme liste de contrôle, écris dans le rapport final que la revue de conformité **n'est pas indépendante**, et demande à l'utilisateur de relire avant `/hx-ship`.

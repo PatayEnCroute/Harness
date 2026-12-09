@@ -16,6 +16,7 @@ import {
   adaptersDrift,
   confidence,
   execute,
+  formatIncident,
   grantShipPass,
   noteShipDecision,
   findComponentForFile,
@@ -25,6 +26,7 @@ import {
   nextAction,
   pinnedOpenspec,
   readChangeMeta,
+  readIncidents,
   readText,
   readVersions,
   reportVerdict,
@@ -227,6 +229,10 @@ export function sessionStart(root, input, env = process.env) {
   if (here?.main && trees.some((tree) => tree.shipped === 'mergé')) {
     lines.push("  Au premier échange, propose en choix cliquable « Capitaliser et nettoyer » : git pull, hx-learn, puis pour chaque worktree mergé git worktree remove <dossier> et git branch -d <branche>.");
   }
+  const incidents = readIncidents(root);
+  if (incidents.length) {
+    lines.push(`- ${incidents.length} incident(s) d'environnement signalé(s) par un agent, le dernier : ${formatIncident(incidents.at(-1))}. Au premier échange, dis-les à l'utilisateur (node .harness/hx.mjs incident --list) ; une fois traités, propose de les effacer (incident --clear).`);
+  }
   const stale = adaptersDrift(root);
   if (stale.length) lines.push(`- Fichiers des autres harness périmés (${stale.slice(0, 3).join(', ')}${stale.length > 3 ? '…' : ''}) : lance node .harness/hx.mjs adapters, puis commite.`);
   if (lines.length) console.log(`Harness :\n${lines.join('\n')}`);
@@ -287,7 +293,7 @@ export function userPromptSubmit(root, input) {
 // Skills installés par OpenSpec qui court-circuitent le workflow du harness (réécrits par `openspec update` : on ne les modifie pas).
 // Refusés avec l'alternative : Claude bascule seul, sans solliciter l'utilisateur, qui garde /opsx:apply.
 const REDIRECTED_SKILLS = {
-  'openspec-apply-change': 'Le harness implémente un change avec hx-implement (sous-agent neuf par tâche, revue de conformité, preuve). Pour openspec-apply-change, l\'utilisateur lance /opsx:apply lui-même.',
+  'openspec-apply-change': 'Le harness implémente un change avec hx-implement (TDD par tâche, journal de run, preuve, relecture indépendante à la fin). Pour openspec-apply-change, l\'utilisateur lance /opsx:apply lui-même.',
 };
 
 // /hx-ship lancé par Claude (outil Skill) sans décision de livrer de l'utilisateur (clic ou message) : livraison automatique, permise

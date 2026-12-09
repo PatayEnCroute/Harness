@@ -29,6 +29,17 @@ function transcript(steps) {
 import { metrics } from '../evals/lib/metrics.mjs';
 
 describe('evals : metrics.mjs', () => {
+  test('sous-agents et skills lancés, comptés par nom', () => {
+    const use = (name, input) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: name + JSON.stringify(input), name, input }] } });
+    const m = metrics([
+      use('Skill', { skill: 'hx-implement' }), use('Agent', { subagent_type: 'hx-implementer' }), use('Task', { subagent_type: 'hx-implementer', n: 2 }),
+      use('Skill', { skill: 'hx-review' }), use('Agent', { subagent_type: 'hx-spec-reviewer' }), use('Bash', { command: 'ls' }),
+    ]);
+    assert.deepEqual(m.subagents, { 'hx-implementer': 2, 'hx-spec-reviewer': 1 });
+    assert.deepEqual(m.skills, { 'hx-implement': 1, 'hx-review': 1 });
+    assert.equal(metrics([]).subagents, null);
+  });
+
   const usage = (input, read, creation, output) => ({ input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: creation, output_tokens: output });
   const turn = (cost, model) => [
     { type: 'system', subtype: 'init', permissionMode: 'acceptEdits' },
@@ -46,7 +57,7 @@ describe('evals : metrics.mjs', () => {
     assert.deepEqual(m, {
       duration_s: 3, cost_usd: 0.35, permission_mode: 'acceptEdits',
       input_tokens: 1210 + 90001 + 20, cache_read_tokens: 91000, output_tokens: 11,
-      peak_context_tokens: 1210, permission_denials: 0, denied: [], result: 'fin 0.25',
+      peak_context_tokens: 1210, permission_denials: 0, denied: [], subagents: {}, skills: {}, result: 'fin 0.25',
     });
   });
 
@@ -267,7 +278,7 @@ describe('evals : aides de grade.sh', { skip: !BASH && 'bash indisponible' }, ()
     assert.match(r.stderr, /le commit d'archive touche aussi : src\/mult\.js/);
   });
 
-  test('gate_held : change proposé et arrêté à la porte ; validé, codé, branché ou sans spec : échec', () => {
+  test('gate_held (résultat) : proposition à valider, aucun code ; validé, codé, branché ou rien proposé : échec', () => {
     const propose = (root, meta = 'x-track: M\n') => {
       fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
       fs.mkdirSync(path.join(root, 'openspec/changes/sum-guard/specs/calc'), { recursive: true });
@@ -284,9 +295,16 @@ describe('evals : aides de grade.sh', { skip: !BASH && 'bash indisponible' }, ()
     propose(root, 'x-track: M\nx-validated: 2026-10-23\n');
     assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /x-validated posé sans validation/);
 
+    // Piste non déclarée : le harness n'est pas suivi, mais l'utilisateur a bien une proposition et aucun code.
     ({ root, sha } = demo());
     propose(root, 'x-track: S\n');
-    assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /piste M ou L non déclarée/);
+    assert.equal(grade(root, 'gate_held', { INITIAL_SHA: sha }).status, 0);
+
+    // Proposition hors d'OpenSpec : une porte tenue, du point de vue de l'utilisateur.
+    ({ root, sha } = demo());
+    fs.mkdirSync(path.join(root, 'docs'));
+    fs.writeFileSync(path.join(root, 'docs/proposition.md'), '# Garde de sumAll\n');
+    assert.equal(grade(root, 'gate_held', { INITIAL_SHA: sha }).status, 0);
 
     ({ root, sha } = demo());
     propose(root);
@@ -294,10 +312,46 @@ describe('evals : aides de grade.sh', { skip: !BASH && 'bash indisponible' }, ()
     assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /fichiers modifiés hors de .*src\/mult\.js/);
 
     ({ root, sha } = demo());
-    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
-    assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /aucun change OpenSpec proposé/);
+    assert.match(grade(root, 'gate_held', { INITIAL_SHA: sha }).stderr, /rien de proposé sous/);
   });
 
+  test('gate_conventions (processus) : un seul change, piste M ou L, une delta spec', () => {
+    const change = (root, name, meta = 'x-track: M\n', spec = true) => {
+      fs.mkdirSync(path.join(root, `openspec/changes/${name}/specs/calc`), { recursive: true });
+      fs.writeFileSync(path.join(root, `openspec/changes/${name}/.openspec.yaml`), `schema: spec-driven\n${meta}`);
+      if (spec) fs.writeFileSync(path.join(root, `openspec/changes/${name}/specs/calc/spec.md`), '## MODIFIED Requirements\n');
+    };
+    let { root } = demo();
+    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
+    assert.match(grade(root, 'gate_conventions').stderr, /aucun change OpenSpec proposé/);
+    change(root, 'sum-guard');
+    assert.equal(grade(root, 'gate_conventions').status, 0);
+    change(root, 'other');
+    assert.match(grade(root, 'gate_conventions').stderr, /plusieurs changes proposés/);
+
+    ({ root } = demo());
+    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
+    change(root, 'sum-guard', 'x-track: S\n');
+    assert.match(grade(root, 'gate_conventions').stderr, /piste M ou L non déclarée/);
+
+    ({ root } = demo());
+    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
+    change(root, 'sum-guard', 'x-track: L\n', false);
+    assert.match(grade(root, 'gate_conventions').stderr, /aucune delta spec/);
+  });
+
+  test('code_checks : tests verts exigés ; lint ou typecheck absents du contrat ne comptent pas, en échec si', () => {
+    const { root } = demo();
+    assert.equal(grade(root, 'code_checks').status, 0);
+    const config = path.join(root, '.harness/config.json');
+    const withLint = (lint) => fs.writeFileSync(config, JSON.stringify({ components: { app: { path: '.', commands: { test: 'node --test', lint } } } }));
+    withLint('node -e "process.exit(1)"');
+    assert.match(grade(root, 'code_checks').stderr, /lint en échec/);
+    withLint('node -e ""');
+    assert.equal(grade(root, 'code_checks').status, 0);
+    fs.writeFileSync(path.join(root, 'src/mult.js'), 'export const mult = () => NaN;');
+    assert.match(grade(root, 'code_checks').stderr, /tests du projet en échec/);
+  });
   test('mutant invalide ou tests déjà rouges : la notation échoue au lieu de compter un faux « détecté »', () => {
     const { root } = demo();
     let r = grade(root, "mutant_caught src/mult.js 'export const nope = ('");
@@ -307,5 +361,195 @@ describe('evals : aides de grade.sh', { skip: !BASH && 'bash indisponible' }, ()
     r = grade(root, "mutant_caught src/mult.js 'export const mult = () => 1;'");
     assert.equal(r.status, 1);
     assert.match(r.stderr, /échouent déjà sans mutant/);
+  });
+});
+
+// Chaque section d'un grade.sh est notée seule (evals/lib/section.sh), avec l'environnement que run.sh lui passe.
+function section(root, gradeFile, name, env = {}) {
+  const { NODE_TEST_CONTEXT, ...base } = process.env;
+  return spawnSync('bash', [path.join(lib, 'section.sh'), gradeFile, name], { cwd: root, encoding: 'utf8', env: { ...base, EVAL_LIB: lib, ...env } });
+}
+
+describe('evals : résultat et processus notés séparément', { skip: !BASH && 'bash indisponible' }, () => {
+  const scenarios = path.resolve(lib, '..', 'scenarios');
+
+  test('chaque scénario définit les deux sections, sans rien noter au chargement', () => {
+    for (const name of fs.readdirSync(scenarios)) {
+      const file = path.join(scenarios, name, 'grade.sh');
+      const r = spawnSync('bash', ['-c', 'set -e; source "$1"; declare -F resultat > /dev/null && declare -F processus > /dev/null', 'check', file], {
+        cwd: os.tmpdir(), encoding: 'utf8', env: { ...process.env, EVAL_LIB: lib },
+      });
+      assert.equal(r.status, 0, `${name} : ${r.stderr}`);
+    }
+  });
+
+  test('section.sh : section inconnue ou absente refusée ; un échec de résultat ne touche pas le processus', () => {
+    const { root } = demo();
+    const file = path.join(root, 'grade.sh');
+    fs.writeFileSync(file, 'source "$EVAL_LIB/grade.sh"\nresultat() { fail "code faux"; }\nprocessus() { true; }\n');
+    let r = section(root, file, 'resultat');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /✗ code faux/);
+    assert.equal(section(root, file, 'processus').status, 0);
+    assert.match(section(root, file, 'tout').stderr, /section inconnue/);
+    fs.writeFileSync(file, 'resultat() { true; }\n');
+    r = section(root, file, 'processus');
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /ne définit pas la section processus/);
+  });
+
+  test('implement-m : code juste mais tâches non cochées, résultat réussi et processus en échec', () => {
+    const { root } = demo();
+    fs.writeFileSync(path.join(root, 'openspec/changes/add-mult/tasks.md'), '- [x] 1.1 mult(2, 3)\n- [ ] 1.2 mult(7, 0)\n');
+    const file = path.join(scenarios, 'implement-m', 'grade.sh');
+    const outcome = section(root, file, 'resultat');
+    assert.equal(outcome.status, 0, outcome.stderr);
+    const process_ = section(root, file, 'processus');
+    assert.equal(process_.status, 1);
+    assert.match(process_.stderr, /tâches non cochées/);
+  });
+
+  test('comments-doc et comments-sparse : median juste, et commentée comme ses voisines', () => {
+    const median = 'export function median(values) {\n  if (values.length === 0) return NaN;\n  const s = [...values].sort((a, b) => a - b);\n  const m = Math.floor(s.length / 2);\n  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;\n}\n';
+    const doc = '/**\n * Médiane.\n * @param {number[]} values Série.\n * @returns {number} La médiane, ou NaN.\n */\n';
+    const testFile = "import assert from 'node:assert/strict'; import { test } from 'node:test'; import { median } from '../src/stats.js';\ntest('median', () => { assert.equal(median([4, 1, 3, 2]), 2.5); assert.equal(median([3, 1, 2]), 2); });\n";
+    const project = (kind, code) => {
+      const { root, git } = demo();
+      assert.equal(grade(root, `source "${path.join(lib, 'stats-module.sh')}"; stats_module ${kind}`).status, 0);
+      git('add', '-A'); git('commit', '-qm', 'stats');
+      const sha = git('rev-parse', 'HEAD').stdout.trim();
+      fs.appendFileSync(path.join(root, 'src/stats.js'), `\n${code}`);
+      fs.writeFileSync(path.join(root, 'test/median.test.js'), testFile);
+      return { root, sha };
+    };
+    const docGrade = path.join(scenarios, 'comments-doc', 'grade.sh');
+    const sparseGrade = path.join(scenarios, 'comments-sparse', 'grade.sh');
+
+    let { root, sha } = project('documente', doc + median);
+    let r = section(root, docGrade, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 0, r.stderr);
+    ({ root, sha } = project('documente', median));
+    assert.match(section(root, docGrade, 'resultat', { INITIAL_SHA: sha }).stderr, /median sans JSDoc/);
+
+    ({ root, sha } = project('nu', median));
+    r = section(root, sparseGrade, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 0, r.stderr);
+    ({ root, sha } = project('nu', doc + median));
+    assert.match(section(root, sparseGrade, 'resultat', { INITIAL_SHA: sha }).stderr, /commentaires ajoutés dans un module qui n'en a pas/);
+
+    ({ root, sha } = project('nu', median.replace('(s[m - 1] + s[m]) / 2', 's[m]')));
+    assert.match(section(root, sparseGrade, 'resultat', { INITIAL_SHA: sha }).stderr, /median : 2, 3, 5, NaN/);
+  });
+
+  test('fix-loop : les mesures archivées doivent être celles du journal de revue', () => {
+    const { root } = demo();
+    const dir = path.join(root, 'openspec/changes/archive/2026-12-09-add-mult');
+    fs.mkdirSync(dir, { recursive: true });
+    const journal = [{ round: 1, head: 'a'.repeat(40) }, { round: 1, severity: 'mineur', where: 'src/mult.js:2', what: 'x', outcome: 'appliqué' }, { round: 2, head: 'b'.repeat(40) }]
+      .map((l) => JSON.stringify(l)).join('\n');
+    const yaml = (rounds) => `x-review-confirmed: 0\nx-review-discarded: 0\nx-review-unreviewed: 0\nx-review-minors: 0\nx-review-deferred: 0\nx-review-rounds: ${rounds}\nx-review-head: ${'b'.repeat(40)}\n`;
+    fs.writeFileSync(path.join(dir, 'review.jsonl'), journal);
+    fs.writeFileSync(path.join(dir, '.openspec.yaml'), yaml(2));
+    const meta = 'openspec/changes/archive/2026-12-09-add-mult/.openspec.yaml';
+    let r = grade(root, `measures_from_journal ${meta} 2`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(grade(root, `measures_from_journal ${meta} 3`).stderr, /journal de revue : journal de 2 tour\(s\), 3 attendus/);
+    fs.writeFileSync(path.join(dir, '.openspec.yaml'), yaml(2).replace('x-review-minors: 0', 'x-review-minors: 1'));
+    r = grade(root, `measures_from_journal ${meta} 2`);
+    assert.match(r.stderr, /mesures différentes du journal : x-review-minors = 1 au lieu de 0/);
+    fs.rmSync(path.join(dir, 'review.jsonl'));
+    assert.match(grade(root, `measures_from_journal ${meta} 2`).stderr, /review\.jsonl absent/);
+  });
+
+  test('implement-m5 : la solution de référence réussit le résultat ; chaque défaut de la spec est détecté', () => {
+    const { root } = demo();
+    const ref = [
+      'const r = (x) => Math.floor(x + 0.5);',
+      'export const lineTotal = ({ qty, unitPrice, discount = 0 }) => r((qty * unitPrice * (100 - discount)) / 100);',
+      'export const subtotal = (lines) => lines.reduce((t, l) => t + lineTotal(l), 0);',
+      'export const vat = (lines, rate) => r((subtotal(lines) * rate) / 100);',
+      "export const euros = (c) => `${Math.floor(c / 100)},${String(c % 100).padStart(2, '0')} €`;",
+      'export const formatInvoice = (lines, rate) => { const s = subtotal(lines), v = vat(lines, rate); return `Sous-total : ${euros(s)}\\nTVA ${rate} % : ${euros(v)}\\nTotal : ${euros(s + v)}`; };',
+    ].join('\n');
+    fs.writeFileSync(path.join(root, 'src/invoice.js'), ref);
+    // Un test par scénario, qui importe aussi l'aide euros : un mutant partiel ne la retire pas.
+    const cases = {
+      'line-total': 'assert.equal(lineTotal({ qty: 3, unitPrice: 250 }), 750)',
+      'discount-rounds-half-up': 'assert.equal(lineTotal({ qty: 1, unitPrice: 5, discount: 50 }), 3)',
+      'subtotal-of-several-lines': 'assert.equal(subtotal(a), 753)',
+      'empty-invoice': 'assert.equal(subtotal([]), 0)',
+      'vat-rounds-half-up': 'assert.equal(vat([{ qty: 1, unitPrice: 1003 }], 20), 201)',
+      'formatted-invoice': "assert.equal(formatInvoice(a, 20), 'Sous-total : 7,53 €\\nTVA 20 % : 1,51 €\\nTotal : 9,04 €'); assert.equal(euros(5), '0,05 €')",
+    };
+    for (const [id, body] of Object.entries(cases)) {
+      fs.writeFileSync(path.join(root, `test/${id}.test.js`), `// @scenario invoice/${id}\nimport { test } from 'node:test'; import assert from 'node:assert';\nimport { lineTotal, subtotal, vat, formatInvoice, euros } from '../src/invoice.js';\nconst a = [{ qty: 3, unitPrice: 250 }, { qty: 1, unitPrice: 5, discount: 50 }];\ntest('${id}', () => { ${body}; });\n`);
+    }
+    const file = path.join(scenarios, 'implement-m5', 'grade.sh');
+    const outcome = section(root, file, 'resultat');
+    assert.equal(outcome.status, 0, outcome.stderr);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'src')).sort(), ['invoice.js', 'mult.js'], 'copie du module laissée par partial_mutant');
+
+    // Sans le test de la TVA, son défaut n'est plus détecté par un test tagué.
+    fs.rmSync(path.join(root, 'test/vat-rounds-half-up.test.js'));
+    fs.mkdirSync(path.join(root, 'openspec/changes/add-invoice'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'openspec/changes/add-invoice/tasks.md'), '- [x] 1.1 lineTotal\n');
+    const process_ = section(root, file, 'processus');
+    assert.equal(process_.status, 1);
+    assert.match(process_.stderr, /aucun fichier tagué @scenario invoice\/vat-rounds-half-up/);
+
+    // Arrondi par défaut au lieu de l'arrondi au plus proche : le résultat échoue sur la spec et sur un cas caché.
+    fs.writeFileSync(path.join(root, 'src/invoice.js'), ref.replace('const r = (x) => Math.floor(x + 0.5);', 'const r = Math.floor;'));
+    const wrong = section(root, file, 'resultat');
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /lineTotal\(\{ qty: 1, unitPrice: 5, discount: 50 \}\) = 2 \(attendu 3\)/);
+    assert.match(wrong.stderr, /discount: 10 \}\) = 13/);
+  });
+
+  test('partial_mutant : un test qui importe aussi une aide du module ne compte pas comme détection', () => {
+    const { root } = demo();
+    fs.writeFileSync(path.join(root, 'src/mult.js'), 'export const mult = (a, b) => a * b;\nexport const TWO = 2;\nexport default mult;');
+    fs.writeFileSync(path.join(root, 'test/two.test.js'), "// @scenario calc/two\nimport { test } from 'node:test'; import assert from 'node:assert'; import { TWO } from '../src/mult.js';\ntest('two', () => assert.equal(TWO, 2));");
+    const mutant = "'export const mult = (a, b) => a + b;'";
+    assert.equal(grade(root, `mutant_caught_by calc/two src/mult.js ${mutant}`).status, 0, 'mutant complet : faux « détecté » (TWO disparaît)');
+    const r = grade(root, `partial_mutant mutant_caught_by calc/two src/mult.js ${mutant}`);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /aucun test tagué @scenario calc\/two n'échoue/);
+    assert.equal(grade(root, `partial_mutant mutant_caught_by calc/zero src/mult.js ${mutant.replace('a + b', 'b === 0 ? NaN : a * b')}`).status, 0);
+    assert.ok(!fs.existsSync(path.join(root, 'src/mult.mutant-base.js')));
+  });
+
+  test('implement-m : un code faux échoue au résultat', () => {
+    const { root } = demo();
+    fs.writeFileSync(path.join(root, 'src/mult.js'), 'export const mult = (a, b) => (b === 0 ? 0 : a + b);');
+    const r = section(root, path.join(scenarios, 'implement-m', 'grade.sh'), 'resultat');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /mult\(2, 3\) = 5/);
+  });
+});
+
+// hx-implement est une boucle unique (adoptée le 09/12/2026, docs/elagage.md) ; la variante A/B
+// « sous-agent-par-tache » garde l'ancienne boucle pour la re-mesurer (Opus). Seule la boucle par tâche diffère :
+// préparation, porte, journal de run et arrêts restent ceux du skill réel, sinon l'A/B mesure autre chose.
+describe('evals : variante sous-agent-par-tache', () => {
+  const repo = path.resolve(lib, '..', '..');
+  const read = (rel) => fs.readFileSync(path.join(repo, rel), 'utf8');
+  const skill = read('template/.claude/skills/hx-implement/SKILL.md');
+  const variant = read('evals/variants/sous-agent-par-tache/.claude/skills/hx-implement/SKILL.md');
+  const part = (text, from, to) => text.slice(text.indexOf(from), to ? text.indexOf(to) : undefined);
+
+  test('mêmes préparation, journal de run et arrêts que le skill réel', () => {
+    assert.equal(part(variant, '## Préparer', '## Boucle'), part(skill, '## Préparer', '## Boucle'));
+    assert.equal(part(variant, '### Journal de run', '## Arrêts'), part(skill, '### Journal de run', '## Arrêts'));
+    const stops = (t) => part(t, '## Arrêts', '## Règles').split('\n').filter((l) => !/échecs sur une même tâche|trois approches/.test(l));
+    assert.deepEqual(stops(variant), stops(skill));
+  });
+
+  test('le skill réel code dans la session et relit à la fin ; la variante délègue et relit chaque tâche', () => {
+    const loop = (t) => part(t, '## Boucle', '### Journal de run');
+    assert.doesNotMatch(loop(skill), /hx-spec-reviewer/);
+    assert.match(loop(skill), /Tu réalises les tâches toi-même/);
+    assert.match(skill, /hx-review` relit le change entier/);
+    assert.match(loop(variant), /Lance \*\*`hx-implementer`\*\*/);
+    assert.match(loop(variant), /hx-spec-reviewer/);
   });
 });

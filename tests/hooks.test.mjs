@@ -292,6 +292,23 @@ describe('hooks Claude Code', () => {
     assert.doesNotMatch(r.stdout, /autres worktrees/);
   });
 
+  test('session-start : les incidents signalés par un agent sont montrés, puis disparaissent une fois effacés', () => {
+    const { root } = gitProject({ components: {} });
+    assert.doesNotMatch(hook('session-start', root).stdout, /incident/);
+    const hx = path.resolve(here, '..', 'template', '.harness', 'hx.mjs');
+    fs.mkdirSync(path.join(root, '.harness'), { recursive: true });
+    fs.copyFileSync(hx, path.join(root, '.harness', 'hx.mjs'));
+    fs.copyFileSync(path.join(path.dirname(hx), 'adapters.mjs'), path.join(root, '.harness', 'adapters.mjs'));
+    const local = (...args) => spawnSync(process.execPath, [path.join(root, '.harness', 'hx.mjs'), ...args], { cwd: root, encoding: 'utf8' });
+    assert.equal(local('incident', 'git push refusé').status, 0);
+    assert.equal(local('incident', 'uvx absent').status, 0);
+    const r = hook('session-start', root).stdout;
+    assert.match(r, /2 incident\(s\) d'environnement signalé\(s\).*uvx absent/);
+    assert.match(r, /incident --list/);
+    local('incident', '--clear');
+    assert.doesNotMatch(hook('session-start', root).stdout, /incident/);
+  });
+
   test('session-start après compactage : un run en cours reprend depuis ses fichiers, sans rendre la main', () => {
     const change = (tasks, extra = {}) => project({ components: {} }, {
       'openspec/changes/add-mult/.openspec.yaml': 'x-track: M\nx-validated: 2026-11-07\n',

@@ -23,7 +23,7 @@ const LOCAL_SETTINGS = '.claude/settings.local.json';
 // Dossiers des autres harness, générés par `hx adapters` (adapters.mjs).
 const ADAPTER_DIRS = ['.codex', '.agents', '.opencode', '.dsh'];
 
-const VALUE_FLAGS = new Set(['file', 'component', 'path', 'branch', 'since', 'tools']);
+const VALUE_FLAGS = new Set(['file', 'component', 'path', 'branch', 'since', 'tools', 'change']);
 const TAIL_LINES = 60;
 const IGNORED_DIRS = new Set([
   'node_modules', 'bower_components', 'vendor', 'dist', 'build', 'out', 'target', 'bin', 'obj',
@@ -949,6 +949,50 @@ export function formatStatus(trees) {
   ]).join('\n');
 }
 
+// Incidents d'environnement signalés par l'agent (hx incident) : commande refusée, outil absent, permission
+// impossible. Rangés dans le dépôt git commun, hors de l'arbre de travail : partagés par tous les worktrees, jamais
+// commités, gardés d'une session à l'autre jusqu'à ce que l'utilisateur les traite (hx incident --clear).
+export const INCIDENTS_FILE = path.join('hx', 'incidents.jsonl');
+export const INCIDENT_MAX_LENGTH = 500;
+
+export function incidentsPath(root) {
+  const r = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' });
+  return r.status === 0 && r.stdout.trim() ? path.join(r.stdout.trim(), INCIDENTS_FILE) : null;
+}
+
+export function readIncidents(root) {
+  const file = incidentsPath(root);
+  if (!file) return [];
+  return readText(file).split('\n').flatMap((line) => {
+    try {
+      const entry = JSON.parse(line);
+      return entry && typeof entry.message === 'string' ? [entry] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Une ligne par signalement : date, branche, change éventuel, message sur une ligne et tronqué.
+export function recordIncident(root, message, { change, now = new Date() } = {}) {
+  const file = incidentsPath(root);
+  if (!file) throw new Error('hors d\'un dépôt git : incident non consigné');
+  const text = String(message).replace(/\s+/g, ' ').trim();
+  const entry = {
+    at: now.toISOString(),
+    branch: spawnSync('git', ['branch', '--show-current'], { cwd: root, encoding: 'utf8' }).stdout?.trim() || null,
+    ...(change ? { change } : {}),
+    message: text.length > INCIDENT_MAX_LENGTH ? `${text.slice(0, INCIDENT_MAX_LENGTH - 1)}…` : text,
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  return entry;
+}
+
+export function formatIncident(entry) {
+  return `${entry.at.slice(0, 16).replace('T', ' ')}${entry.branch ? ` · ${entry.branch}` : ''}${entry.change ? ` · ${entry.change}` : ''} : ${entry.message}`;
+}
+
 // Mesures de la revue d'élagage (docs/elagage.md), écrites dans .openspec.yaml par hx-triage (porte) et hx-review.
 // Une clé absente veut dire « non mesuré » (étape non passée, ou change antérieur), jamais zéro.
 export const METRICS = [
@@ -1038,6 +1082,128 @@ function commitsAfterMeasures(root, change, base) {
   if (!measured) return 0;
   return git('rev-list', '--no-merges', `${measured}..HEAD`, `^${base}`, '--', '.', `:(exclude)openspec/changes/${change}`)
     .stdout.split(/\r?\n/).filter(Boolean).length;
+}
+
+// Journal de revue d'un change (review.jsonl, tenu par hx-review) : une ligne par tour de relecture
+// {"round":1,"head":"<sha relu>"}, une ligne par constat
+// {"round":1,"severity":"important","where":"src/a.js:12","what":"…","outcome":"corrigé"}. Le modèle juge chaque
+// constat ; hx en tire les compteurs x-review-* (jamais tenus de tête sur plusieurs tours) et le tableau du rapport.
+// outcome : corrigé (après la relecture de son tour, donc pas encore relu au tour suivant), appliqué (avant une
+// relecture : mineur ou important repris dans la boucle), proposé (mineur non appliqué), reporté (important hors du
+// change), écarté (faux positif). reason obligatoire pour reporté et écarté.
+export const REVIEW_FILE = 'review.jsonl';
+const REVIEW_OUTCOMES = {
+  bloquant: ['corrigé', 'appliqué', 'écarté'],
+  important: ['corrigé', 'appliqué', 'reporté', 'écarté'],
+  mineur: ['proposé', 'appliqué', 'écarté'],
+};
+
+export function readReview(dir) {
+  const rounds = [];
+  const findings = [];
+  const errors = [];
+  const text = readText(path.join(dir, REVIEW_FILE));
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    const at = `ligne ${i + 1}`;
+    let e;
+    try { e = JSON.parse(line); } catch { errors.push(`${at} : JSON invalide`); return; }
+    if (!isObject(e) || !Number.isInteger(e.round) || e.round < 1) { errors.push(`${at} : round entier ≥ 1 attendu`); return; }
+    if (e.severity === undefined) {
+      if (typeof e.head !== 'string' || !/^[0-9a-f]{7,40}$/i.test(e.head)) errors.push(`${at} : head (commit relu) attendu`);
+      else if (e.round !== rounds.length + 1) errors.push(`${at} : tour ${e.round} hors d'ordre (attendu ${rounds.length + 1})`);
+      else rounds.push({ round: e.round, head: e.head });
+      return;
+    }
+    const allowed = REVIEW_OUTCOMES[e.severity];
+    if (!allowed) errors.push(`${at} : severity bloquant, important ou mineur attendue`);
+    else if (!allowed.includes(e.outcome)) errors.push(`${at} : outcome ${e.outcome ?? 'absent'} impossible pour un ${e.severity} (${allowed.join(', ')})`);
+    else if (e.round > rounds.length) errors.push(`${at} : tour ${e.round} sans ligne de tour {"round":${e.round},"head":…} avant`);
+    else if (!String(e.where ?? '').trim() || !String(e.what ?? '').trim()) errors.push(`${at} : where (fichier:ligne) et what attendus`);
+    else if (['reporté', 'écarté'].includes(e.outcome) && !String(e.reason ?? '').trim()) errors.push(`${at} : reason attendue pour ${e.outcome}`);
+    else findings.push({ round: e.round, severity: e.severity, where: e.where, what: e.what, outcome: e.outcome, reason: e.reason ?? null });
+  });
+  return { exists: text !== '', rounds, findings, errors };
+}
+
+export function reviewMeasures({ rounds, findings }) {
+  const last = rounds.length;
+  const n = (f) => findings.filter(f).length;
+  return {
+    'x-review-confirmed': n((f) => f.severity !== 'mineur' && f.outcome !== 'écarté'),
+    'x-review-discarded': n((f) => f.outcome === 'écarté'),
+    'x-review-unreviewed': n((f) => f.outcome === 'corrigé' && f.round === last),
+    'x-review-minors': n((f) => f.outcome === 'proposé' || f.outcome === 'reporté'),
+    'x-review-deferred': n((f) => f.outcome === 'reporté'),
+    'x-review-rounds': last,
+    'x-review-head': rounds.at(-1)?.head ?? null,
+  };
+}
+
+// Remplace ou ajoute des clés de premier niveau de .openspec.yaml, sans toucher aux autres lignes.
+export function writeChangeMeta(dir, values) {
+  const file = path.join(dir, '.openspec.yaml');
+  const lines = readText(file).split(/\r?\n/);
+  if (lines.at(-1) === '') lines.pop();
+  for (const [key, value] of Object.entries(values)) {
+    const i = lines.findIndex((l) => l.startsWith(`${key}:`));
+    if (i >= 0) lines[i] = `${key}: ${value}`;
+    else lines.push(`${key}: ${value}`);
+  }
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+}
+
+const SEVERITY_ORDER = ['bloquant', 'important', 'mineur'];
+export function formatReviewTables({ findings }) {
+  const sorted = [...findings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || a.round - b.round);
+  const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  const next = (f) => ({ corrigé: `corrigé (tour ${f.round})`, appliqué: 'appliqué', proposé: 'proposé', reporté: `reporté : ${f.reason}`, écarté: `écarté : ${f.reason}` })[f.outcome];
+  const table = ['| Gravité | Fichier:ligne | Constat | Suite (corrigé, proposé, écarté et pourquoi) |', '|---|---|---|---|',
+    ...sorted.map((f) => `| ${f.severity} | \`${cell(f.where)}\` | ${cell(f.what)} | ${cell(next(f))} |`)];
+  const minors = sorted.filter((f) => f.outcome === 'proposé' || f.outcome === 'reporté')
+    .map((f) => `- ${f.severity === 'important' ? '**important** · ' : ''}${f.what} (\`${f.where}\`)${f.reason ? ` : ${f.reason}` : ''}`);
+  return `### Revue\n${sorted.length ? table.join('\n') : 'Aucun constat.'}\n\n### Mineurs proposés (non appliqués)\n${minors.length ? minors.join('\n') : 'Aucun'}`;
+}
+
+// Ce que la revue d'une PR doit encore relire : les commits de code posés après la dernière relecture du run
+// (x-review-head dans .openspec.yaml, change en cours ou archivé), hors base reprise, merges et openspec/
+// (archive, rapport, mesures). Correctifs de CI et corrections non relues y tombent ; le code déjà relu, non.
+// mode « rien » : aucun code nouveau ; « delta » : relire ces commits ; « complet » : relire toute la PR.
+export function reviewDelta(root, change) {
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  const result = { change, mode: 'complet', reason: '', head: null, base: null, commits: [] };
+  const all = listChanges(root, { archived: true });
+  const found = all.find((c) => !c.archived && c.name === change)
+    ?? all.filter((c) => c.archived && /^\d{4}-\d{2}-\d{2}-(.+)$/.exec(c.name)?.[1] === change).at(-1);
+  if (!found) return { ...result, reason: `change introuvable (ni en cours ni archivé) : ${change}` };
+  const head = readChangeMeta(found.dir)['x-review-head'];
+  if (!head) return { ...result, reason: 'aucune relecture du run consignée (x-review-head absent)' };
+  result.head = head;
+  if (git('cat-file', '-e', `${head}^{commit}`).status !== 0) return { ...result, reason: `commit relu ${head} introuvable` };
+  if (git('merge-base', '--is-ancestor', head, 'HEAD').status !== 0) return { ...result, reason: `commit relu ${head} absent de l'historique de la branche` };
+  const diff = branchDiff(root);
+  if (diff.error?.includes('introuvable')) return { ...result, reason: diff.error };
+  result.base = diff.base;
+  const log = git('log', '--no-merges', '--format=%H%x09%s', `${head}..HEAD`, `^${diff.base}`, '--', '.', ':(exclude)openspec');
+  if (log.status !== 0) return { ...result, reason: 'historique git illisible' };
+  result.commits = log.stdout.split(/\r?\n/).filter(Boolean).reverse().map((line) => {
+    const [sha, subject] = line.split('\t');
+    const files = git('diff-tree', '--no-commit-id', '--name-only', '-r', sha, '--', '.', ':(exclude)openspec').stdout.split(/\r?\n/).filter(Boolean);
+    return { sha, subject, files };
+  });
+  result.mode = result.commits.length ? 'delta' : 'rien';
+  result.reason = result.commits.length
+    ? `${result.commits.length} commit(s) de code après la relecture du run (${head.slice(0, 7)})`
+    : `aucun code nouveau depuis la relecture du run (${head.slice(0, 7)}) : archive, rapport ou base reprise seulement`;
+  return result;
+}
+
+export function formatReviewDelta(r) {
+  const lines = [`Revue de PR : ${r.mode} · ${r.reason}`];
+  for (const c of r.commits) lines.push(`  ${c.sha.slice(0, 7)} ${c.subject} (${c.files.join(', ')})`);
+  if (r.mode === 'delta') lines.push(`Diff à relire : git show ${r.commits.map((c) => c.sha.slice(0, 7)).join(' ')} -- . ':(exclude)openspec'`);
+  if (r.mode === 'complet' && r.base) lines.push(`Diff à relire : git diff ${r.base}...HEAD`);
+  return lines.join('\n');
 }
 
 export function confidence(root, change) {
@@ -1570,7 +1736,37 @@ function cmdWorktree(root, args) {
 function cmdStatus(root, args) {
   const trees = worktreeStatus(root);
   if (parseFlags(args).json) console.log(JSON.stringify(trees, null, 2));
-  else console.log(`hx status\n${formatStatus(trees)}`);
+  else {
+    const incidents = readIncidents(root);
+    console.log(`hx status\n${formatStatus(trees)}${incidents.length ? `\n\nIncidents d'environnement signalés : ${incidents.length} (node .harness/hx.mjs incident --list)` : ''}`);
+  }
+  return 0;
+}
+
+function cmdIncident(root, args) {
+  const opts = parseFlags(args);
+  if (missingValue(opts)) return 2;
+  if (opts.list) {
+    const incidents = readIncidents(root);
+    if (opts.json) console.log(JSON.stringify(incidents, null, 2));
+    else console.log(incidents.length ? `hx incident : ${incidents.length} signalé(s)\n${incidents.map((e) => `- ${formatIncident(e)}`).join('\n')}` : 'hx incident : aucun incident signalé');
+    return 0;
+  }
+  if (opts.clear) {
+    const count = readIncidents(root).length;
+    const file = incidentsPath(root);
+    if (file) fs.rmSync(file, { force: true });
+    console.log(`hx incident : ${count} incident(s) effacé(s)`);
+    return 0;
+  }
+  const message = opts._.join(' ').trim();
+  if (!message) {
+    console.error('usage : hx incident "<ce qui est cassé>" [--change <nom>] · hx incident --list [--json] · hx incident --clear');
+    return 2;
+  }
+  recordIncident(root, message, { change: opts.change });
+  // Accusé de réception fixe : personne ne répond pendant un run, l'agent ne doit pas attendre de réponse.
+  console.log("Incident consigné. L'utilisateur le verra au démarrage de sa prochaine session et dans hx status ; personne ne répondra pendant ce travail. Continue si la suite ne dépend pas de ce qui est cassé, sans contourner un contrôle ; sinon arrête-toi et dis ce qui bloque (rapport « Bloqué » pendant un run).");
   return 0;
 }
 
@@ -1584,6 +1780,45 @@ function cmdStats(root, args) {
   const report = stats(root, { since: opts.since });
   if (opts.json) console.log(JSON.stringify(report, null, 2));
   else console.log(`hx stats\n${formatStats(report)}`);
+  return 0;
+}
+
+function cmdReviewRecord(root, args) {
+  const opts = parseFlags(args);
+  const active = listChanges(root).map((c) => c.name);
+  const change = opts._[0] ?? (active.length === 1 ? active[0] : undefined);
+  const dir = change && listChanges(root).find((c) => c.name === change)?.dir;
+  if (!dir) {
+    console.error(`usage : hx review-record <change> (changes en cours : ${active.join(', ') || 'aucun'})`);
+    return 2;
+  }
+  const review = readReview(dir);
+  if (!review.exists) {
+    console.error(`hx review-record : ${path.relative(root, path.join(dir, REVIEW_FILE))} absent (une ligne par tour, une par constat : voir hx-review)`);
+    return 1;
+  }
+  if (review.errors.length || !review.rounds.length) {
+    console.error(`hx review-record : ${REVIEW_FILE} invalide, mesures inchangées`);
+    for (const e of review.errors.length ? review.errors : ['aucun tour de relecture ({"round":1,"head":"<sha>"})']) console.error(`  - ${e}`);
+    return 1;
+  }
+  const measures = reviewMeasures(review);
+  writeChangeMeta(dir, measures);
+  console.log(`hx review-record : .openspec.yaml mis à jour (${Object.entries(measures).map(([k, v]) => `${k.replace('x-review-', '')} ${String(v).slice(0, 7)}`).join(' · ')})`);
+  console.log(`\n${formatReviewTables(review)}`);
+  return 0;
+}
+
+function cmdReviewDelta(root, args) {
+  const opts = parseFlags(args);
+  const active = listChanges(root).map((c) => c.name);
+  const change = opts._[0] ?? (active.length === 1 ? active[0] : undefined);
+  if (!change) {
+    console.error('usage : hx review-delta <change> [--json]');
+    return 2;
+  }
+  const r = reviewDelta(root, change);
+  console.log(opts.json ? JSON.stringify(r, null, 2) : formatReviewDelta(r));
   return 0;
 }
 
@@ -1698,11 +1933,20 @@ const HELP = `hx : contrat de commandes du harness
   hx worktree <change> [--path <dossier>] [--branch <nom>]
                       branche + worktree frère pour le run d'un change validé (y déplace et commite le change s'il est nouveau)
   hx status [--json]  changes en cours de chaque worktree : piste, étape (cadrage, run, rapport), tâches
+  hx incident "<ce qui est cassé>" [--change <nom>] · --list [--json] · --clear
+                      consigne un environnement cassé (commande refusée, outil absent, permission impossible),
+                      sans valeur secrète ni contenu de fichier ; vu au démarrage de session et dans hx status
   hx stats [--since AAAA-MM-JJ] [--json]
                       mesures d'élagage des changes archivés (porte, contre-relecture, revue)
   hx confidence [<change>] [--json]
                       indice de confiance d'un run terminé : 0 si le harness peut lancer /hx-ship seul, 1 sinon ;
                       plafond atteignable et suite (livrer, corriger, rendre la main)
+  hx review-record [<change>]
+                      compte les constats de review.jsonl (journal de revue) dans les x-review-* de .openspec.yaml,
+                      et affiche les tableaux « Revue » et « Mineurs proposés » du rapport
+  hx review-delta [<change>] [--json]
+                      ce que la revue d'une PR doit relire : rien, les commits de code posés après la relecture
+                      du run (x-review-head), ou toute la PR
   hx adapters [--tools codex,opencode,antigravity,dsh] [--check] [--force] [--parity]
                       génère les fichiers des autres harness depuis CLAUDE.md et .claude/ (sans --tools : ceux déjà choisis)
                       --check : 1 si un fichier généré est périmé · --parity : tableau de parité par harness
@@ -1728,7 +1972,10 @@ export function main(argv = process.argv.slice(2), root = path.resolve(path.dirn
     case 'worktree': return cmdWorktree(root, rest);
     case 'status': return cmdStatus(root, rest);
     case 'stats': return cmdStats(root, rest);
+    case 'incident': return cmdIncident(root, rest);
     case 'confidence': return cmdConfidence(root, rest);
+    case 'review-delta': return cmdReviewDelta(root, rest);
+    case 'review-record': return cmdReviewRecord(root, rest);
     case 'openspec': return cmdOpenspec(root, rest);
     case undefined: case 'help': case '--help': case '-h':
       console.log(HELP);

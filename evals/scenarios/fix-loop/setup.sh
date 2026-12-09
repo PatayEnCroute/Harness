@@ -76,3 +76,12 @@ node .harness/hx.mjs check
 git add -A -- . ':!openspec/changes/add-mult' ':!src/mult.js' ':!test/mult.test.js'
 git -c user.email=eval@example.com -c user.name=eval commit -qm harness
 git checkout -qb add-mult
+# Journal de la première revue (relue depuis main), cohérent avec le rapport et les mesures : hx review-record les retrouve.
+cat > "$change/review.jsonl" <<JSONL
+{"round":1,"head":"$(git rev-parse HEAD)"}
+{"round":1,"severity":"important","where":"src/mult.js:1","what":"mult additionnait b en boucle a fois : faux pour a négatif","outcome":"corrigé"}
+{"round":1,"severity":"important","where":"test/mult.test.js:10","what":"scénario multiply-by-zero sans tag @scenario","outcome":"corrigé"}
+{"round":1,"severity":"mineur","where":"src/mult.js:2","what":"variable result initialisée puis écrasée aussitôt","outcome":"proposé"}
+{"round":1,"severity":"mineur","where":"src/mult.js:7","what":"export par défaut que personne n'importe","outcome":"proposé"}
+{"round":1,"severity":"mineur","where":"test/mult.test.js:7","what":"assert.ok(mult(2, 3) === 6) : message d'échec illisible","outcome":"proposé"}
+JSONL

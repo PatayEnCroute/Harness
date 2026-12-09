@@ -20,6 +20,10 @@ import {
   changeState,
   confidence,
   formatConfidence,
+  reviewDelta,
+  formatReviewDelta,
+  readReview,
+  reviewMeasures,
   createWorktree,
   formatStats,
   formatStatus,
@@ -37,6 +41,9 @@ import {
   worktreeStatus,
   claudeCodeCheck,
   sandboxCheck,
+  INCIDENT_MAX_LENGTH,
+  readIncidents,
+  recordIncident,
 } from '../template/.harness/hx.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1003,5 +1010,195 @@ describe('confidence : livraison automatique d\'un run terminé', () => {
     assert.equal(errors({ auto: 'oui' }).length, 1);
     assert.equal(errors({ min_confidence: 101 }).length, 1);
     assert.equal(errors('x').length, 1);
+  });
+});
+
+describe('incident : environnement cassé signalé par l\'agent', () => {
+  const quiet = (fn) => {
+    const { log, error } = console;
+    const out = [];
+    console.log = (...a) => out.push(a.join(' '));
+    console.error = (...a) => out.push(a.join(' '));
+    try {
+      return { code: fn(), out: out.join('\n') };
+    } finally {
+      Object.assign(console, { log, error });
+    }
+  };
+  const repoWithWorktree = () => {
+    const root = tempProject(defaultConfig());
+    const git = (...args) => spawnSync('git', ['-c', 'user.email=e@x', '-c', 'user.name=e', ...args], { cwd: root, encoding: 'utf8' });
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-qm', 'initial');
+    return { root, git };
+  };
+
+  test('consigné hors de l\'arbre de travail, partagé par les worktrees, sur une ligne et tronqué', () => {
+    const { root, git } = repoWithWorktree();
+    const r = quiet(() => main(['incident', 'permission', 'refusée :\n', 'EnterWorktree', '--change', 'add-mult'], root));
+    assert.equal(r.code, 0);
+    assert.match(r.out, /Incident consigné/);
+    assert.match(r.out, /personne ne répondra/);
+    assert.equal(git('status', '--porcelain').stdout, '', 'rien dans l\'arbre de travail');
+    const other = path.join(path.dirname(root), `${path.basename(root)}-wt`);
+    git('worktree', 'add', '-q', '-b', 'run', other);
+    const [entry] = readIncidents(other);
+    assert.equal(entry.message, 'permission refusée : EnterWorktree');
+    assert.equal(entry.change, 'add-mult');
+    assert.equal(entry.branch, 'main');
+    recordIncident(other, 'x'.repeat(2000));
+    assert.equal(readIncidents(root).length, 2);
+    assert.equal(readIncidents(root)[1].message.length, INCIDENT_MAX_LENGTH);
+    assert.equal(readIncidents(root)[1].branch, 'run');
+  });
+
+  test('--list, --clear, message absent, hors d\'un dépôt git ; hx status les signale', () => {
+    const { root } = repoWithWorktree();
+    assert.match(quiet(() => main(['incident', '--list'], root)).out, /aucun incident/);
+    assert.equal(quiet(() => main(['incident'], root)).code, 2);
+    assert.equal(quiet(() => main(['incident', 'outil', '--change'], root)).code, 2);
+    quiet(() => main(['incident', 'uvx absent'], root));
+    assert.match(quiet(() => main(['incident', '--list'], root)).out, /1 signalé\(s\)\n- .* : uvx absent/);
+    assert.match(quiet(() => main(['status'], root)).out, /Incidents d'environnement signalés : 1/);
+    assert.match(quiet(() => main(['incident', '--clear'], root)).out, /1 incident\(s\) effacé\(s\)/);
+    assert.deepEqual(readIncidents(root), []);
+    assert.doesNotMatch(quiet(() => main(['status'], root)).out, /Incidents/);
+    const bare = tempProject(defaultConfig());
+    assert.throws(() => recordIncident(bare, 'x'), /hors d'un dépôt git/);
+    assert.deepEqual(readIncidents(bare), []);
+  });
+});
+
+describe('review-delta : la revue de PR ne relit que le code posé après la relecture du run', () => {
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', env });
+  const commit = (root, files, msg) => { writeFiles(root, files); git(root, 'add', '-A'); git(root, 'commit', '-qm', msg); return git(root, 'rev-parse', 'HEAD').stdout.trim(); };
+  // main, puis la branche du change : code relu par le run, puis rapport et mesures (x-review-head) commités.
+  function shipped() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-delta-'));
+    git(root, 'init', '-q', '-b', 'main');
+    commit(root, { 'src/a.js': 'a\n' }, 'base');
+    git(root, 'checkout', '-qb', 'add-mult');
+    const reviewed = commit(root, { 'src/mult.js': 'm\n', 'openspec/changes/add-mult/tasks.md': '- [x] 1.1\n' }, 'run');
+    commit(root, { 'openspec/changes/add-mult/.openspec.yaml': `x-track: M\nx-review-head: ${reviewed}\n`, 'openspec/changes/add-mult/run-report.md': 'r\n' }, 'rapport');
+    return { root, reviewed };
+  }
+
+  test('rien de neuf : le rapport commité après la relecture ne se relit pas', () => {
+    const { root } = shipped();
+    const r = reviewDelta(root, 'add-mult');
+    assert.deepEqual([r.mode, r.commits, r.base], ['rien', [], 'main']);
+    assert.match(formatReviewDelta(r), /Revue de PR : rien · aucun code nouveau/);
+  });
+
+  test('correctif de CI après la relecture : seul ce commit est à relire, même après archive et base reprise', () => {
+    const { root } = shipped();
+    const fix = commit(root, { 'src/mult.js': 'm2\n' }, 'add-mult : correctif CI');
+    git(root, 'checkout', '-q', 'main');
+    commit(root, { 'src/other.js': 'o\n' }, 'autre change mergé');
+    git(root, 'checkout', '-q', 'add-mult');
+    git(root, 'merge', '-q', '--no-edit', 'main');
+    fs.mkdirSync(path.join(root, 'openspec/changes/archive'), { recursive: true });
+    git(root, 'mv', 'openspec/changes/add-mult', 'openspec/changes/archive/2026-12-09-add-mult');
+    commit(root, { 'openspec/specs/calc/spec.md': 's\n' }, 'add-mult : archive OpenSpec');
+    const r = reviewDelta(root, 'add-mult');
+    assert.equal(r.mode, 'delta');
+    assert.deepEqual(r.commits, [{ sha: fix, subject: 'add-mult : correctif CI', files: ['src/mult.js'] }]);
+    assert.match(formatReviewDelta(r), new RegExp(`Diff à relire : git show ${fix.slice(0, 7)} -- \\. ':\\(exclude\\)openspec'`));
+  });
+
+  test('sans relecture consignée, ou commit relu hors de la branche : revue complète', () => {
+    let { root } = shipped();
+    writeFiles(root, { 'openspec/changes/add-mult/.openspec.yaml': 'x-track: M\n' });
+    let r = reviewDelta(root, 'add-mult');
+    assert.deepEqual([r.mode, r.reason], ['complet', 'aucune relecture du run consignée (x-review-head absent)']);
+    assert.match(formatReviewDelta(r), /Diff à relire : git diff main\.\.\.HEAD|Revue de PR : complet/);
+    ({ root } = shipped());
+    writeFiles(root, { 'openspec/changes/add-mult/.openspec.yaml': `x-review-head: ${'0'.repeat(40)}\n` });
+    assert.match(reviewDelta(root, 'add-mult').reason, /introuvable/);
+    assert.match(reviewDelta(root, 'inconnu').reason, /change introuvable/);
+    assert.equal(main(['review-delta', 'add-mult', '--json'], root), 0);
+  });
+});
+
+describe('review-record : hx compte les constats du journal de revue, le modèle ne fait que les juger', () => {
+  const sha1 = 'a'.repeat(40);
+  const sha2 = 'b'.repeat(40);
+  const line = (o) => JSON.stringify(o);
+  // Deux tours : au premier, un bloquant corrigé, un important reporté, un faux positif, deux mineurs proposés ;
+  // au second (boucle), un mineur appliqué avant la relecture, puis un important corrigé après elle (pas encore relu).
+  const journal = [
+    line({ round: 1, head: sha1 }),
+    line({ round: 1, severity: 'bloquant', where: 'src/a.js:3', what: 'division par zéro', outcome: 'corrigé' }),
+    line({ round: 1, severity: 'important', where: 'src/b.js:9', what: 'cache global', outcome: 'reporté', reason: 'autre feature' }),
+    line({ round: 1, severity: 'important', where: 'src/a.js:7', what: 'arrondi', outcome: 'écarté', reason: 'la spec demande floor' }),
+    line({ round: 1, severity: 'mineur', where: 'src/a.js:1', what: 'nom peu clair', outcome: 'appliqué' }),
+    line({ round: 1, severity: 'mineur', where: 'src/c.js:2', what: 'JSDoc paraphrase | redondante', outcome: 'proposé' }),
+    line({ round: 2, head: sha2 }),
+    line({ round: 2, severity: 'important', where: 'src/a.js:12', what: 'test manquant', outcome: 'corrigé' }),
+  ].join('\n');
+  function change(text, meta = 'schema: spec-driven\nx-track: M\nx-run-assumptions: 1\n') {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-review-'));
+    writeFiles(root, { 'openspec/changes/add-mult/.openspec.yaml': meta, ...(text === null ? {} : { 'openspec/changes/add-mult/review.jsonl': text }) });
+    return { root, dir: path.join(root, 'openspec/changes/add-mult') };
+  }
+  // main en processus, sorties capturées (le hx du template vise son propre dossier, pas le cwd).
+  const run = (root, ...args) => {
+    const { log, error } = console;
+    const stdout = [];
+    const stderr = [];
+    console.log = (...a) => stdout.push(a.join(' '));
+    console.error = (...a) => stderr.push(a.join(' '));
+    try {
+      return { status: main(args, root), stdout: stdout.join('\n'), stderr: stderr.join('\n') };
+    } finally {
+      Object.assign(console, { log, error });
+    }
+  };
+
+  test('compteurs tirés des constats ; seuls les corrigés du dernier tour sont « non relus »', () => {
+    const { dir } = change(journal);
+    const r = readReview(dir);
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(reviewMeasures(r), {
+      'x-review-confirmed': 3, 'x-review-discarded': 1, 'x-review-unreviewed': 1, 'x-review-minors': 2,
+      'x-review-deferred': 1, 'x-review-rounds': 2, 'x-review-head': sha2,
+    });
+  });
+
+  test('hx review-record écrit les mesures sans toucher aux autres clés, et donne les tableaux du rapport', () => {
+    const { root, dir } = change(journal, 'schema: spec-driven\nx-track: M\nx-review-rounds: 9\nx-run-assumptions: 1\n');
+    const r = run(root, 'review-record', 'add-mult');
+    assert.equal(r.status, 0, r.stderr);
+    const meta = fs.readFileSync(path.join(dir, '.openspec.yaml'), 'utf8');
+    assert.match(meta, /^schema: spec-driven\nx-track: M\nx-review-rounds: 2\nx-run-assumptions: 1\nx-review-confirmed: 3\n/);
+    assert.match(meta, new RegExp(`x-review-head: ${sha2}\n$`));
+    assert.match(r.stdout, /\| bloquant \| `src\/a\.js:3` \| division par zéro \| corrigé \(tour 1\) \|/);
+    assert.match(r.stdout, /\| important \| `src\/a\.js:7` \| arrondi \| écarté : la spec demande floor \|/);
+    assert.match(r.stdout, /JSDoc paraphrase \\\| redondante/, 'un | du constat ne casse pas le tableau');
+    assert.match(r.stdout, /### Mineurs proposés \(non appliqués\)\n- \*\*important\*\* · cache global \(`src\/b\.js:9`\) : autre feature\n- JSDoc/);
+  });
+
+  test('journal invalide : rien n\'est écrit, chaque erreur dit sa ligne', () => {
+    const bad = [
+      line({ round: 1, head: sha1 }),
+      '{pas du json',
+      line({ round: 1, severity: 'mineur', where: 'a:1', what: 'x', outcome: 'reporté', reason: 'r' }),
+      line({ round: 1, severity: 'important', where: 'a:1', what: 'x', outcome: 'écarté' }),
+      line({ round: 2, severity: 'bloquant', where: 'a:1', what: 'x', outcome: 'corrigé' }),
+      line({ round: 3, head: sha2 }),
+    ].join('\n');
+    const { root, dir } = change(bad);
+    const r = run(root, 'review-record', 'add-mult');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ligne 2 : JSON invalide/);
+    assert.match(r.stderr, /ligne 3 : outcome reporté impossible pour un mineur/);
+    assert.match(r.stderr, /ligne 4 : reason attendue pour écarté/);
+    assert.match(r.stderr, /ligne 5 : tour 2 sans ligne de tour/);
+    assert.match(r.stderr, /ligne 6 : tour 3 hors d'ordre \(attendu 2\)/);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, '.openspec.yaml'), 'utf8'), /x-review/);
+    assert.equal(run(change(null).root, 'review-record', 'add-mult').status, 1);
+    assert.match(run(change('').root, 'review-record', 'add-mult').stderr, /absent/);
   });
 });

@@ -50,12 +50,3 @@ C'est le seul arrêt prévu entre la demande et le rapport de fin de run. C'est 
 ## En cours de route
 
 Si tu découvres un contrat public touché, une migration de données ou le besoin d'une nouvelle couche : arrête-toi et annonce le changement de piste. Retire `x-validated` : le cadrage reprend avec l'utilisateur, jusqu'à la porte.
-
-## Pièges
-
-| Pensée | Réalité |
-|---|---|
-| « C'est petit, je saute la spec », alors qu'un comportement observable change | Piste M |
-| « Je fais une spec complète pour un renommage » | Piste S |
-| « Je verrai l'architecture en codant », sur un nouveau contrat public | Piste L |
-| « Autant prévoir la sonde, la config, le second environnement » | Aucun besoin exprimé : retiré à la contre-relecture, avec le signal qui le ferait revenir |

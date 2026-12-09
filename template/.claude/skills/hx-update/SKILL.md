@@ -21,11 +21,3 @@ L'utilisateur n'a rien à taper : tu lances chaque commande toi-même.
 6. **Vérifier** : `node .harness/hx.mjs doctor` sans erreur, puis `node .harness/hx.mjs check`. Rouge à cause de la mise à jour : corrige si c'est un conflit mal résolu ; sinon, arrête-toi et expose l'échec.
 7. **Commit** : `git add -A && git commit -m "harness : mise à jour <version>"`, un seul commit.
 8. **Résumé** pour l'utilisateur : version avant et après, fichiers modifiés (`git diff --stat HEAD~1`), conflits et leur résolution, nouvelles questions du template prises par défaut. Rien à pousser sans sa demande.
-
-## Pièges
-
-| Pensée | Réalité |
-|---|---|
-| « Je donne la commande à l'utilisateur » | Il travaille dans Desktop : tu la lances toi-même |
-| « J'édite hx.mjs pour résoudre le conflit à ma façon » | Fichier géré par Copier : version du template |
-| « Je résous les conflits en silence » | Toute personnalisation perdue se décide avec l'utilisateur |

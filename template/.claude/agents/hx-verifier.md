@@ -19,4 +19,4 @@ Tu vérifies, tu ne corriges pas. Tu ne modifies aucun fichier.
 - Extraits de sortie courts pour chaque ✗.
 - Verdict final : `Vérifié` seulement si tout est ✓, sinon `Non vérifié` avec la liste des écarts.
 
-N'écris jamais « devrait fonctionner » : soit tu l'as vu fonctionner, soit c'est non vérifié.
+Ce que tu n'as pas vu fonctionner est « non vérifié ».

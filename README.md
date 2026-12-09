@@ -101,7 +101,7 @@ flowchart LR
 | **1 · Cadrage** | toi + Claude | `hx-clarify` si la demande est floue, puis proposition OpenSpec. En M avec `design.md` et en L, un `hx-architect` neuf conteste le cadrage (garder, simplifier, retirer, changer). En L : `hx-architect` et `hx-adr`. **La porte** : tu vérifies que la spec dit ce que tu as demandé, sans plus, et tu cliques **« Valider et lancer le run ici »**. |
 | **2 · Run** | Claude seul | Dans la même session, en **mode Auto** (`Cmd/Ctrl+Shift+M`). Il ne s'arrête que sur un vrai blocage (3 échecs sur une tâche, spec fausse, piste qui monte, outillage cassé). Desktop te notifie à la fin ; le rapport finit dans `run-report.md`. |
 | **3 · Livraison** | toi | Un clic à la question **« Livraison »** (« Appliquer les mineurs et livrer », « Livrer sans les mineurs »…) lance `/hx-ship` : il reprend la base, vérifie, et fait de l'archive OpenSpec le dernier commit de la PR. |
-| **3 bis · Livraison automatique** | Claude seul | Si tu l'as activée et que `hx confidence` l'autorise : `/hx-ship`, PR en brouillon, CI, puis une revue neuve publiée en commentaire. Aucun bloquant : la PR passe « prête ». Tu relis et tu merges. |
+| **3 bis · Livraison automatique** | Claude seul | Si tu l'as activée et que `hx confidence` l'autorise : `/hx-ship`, PR en brouillon, CI, puis une revue de PR : constats du run, plus une relecture du seul code ajouté depuis (`hx review-delta`), publiés en commentaire. Aucun bloquant : la PR passe « prête ». Tu relis et tu merges. |
 
 ### Dans Desktop : un change, une session, rien à taper
 
@@ -200,10 +200,10 @@ flowchart LR
 | **16 skills** | Workflow : `hx-setup`, `hx-triage`, `hx-clarify`, `hx-tdd`, `hx-implement`, `hx-verify`, `hx-review`, `hx-ship`, `hx-adr`, `hx-debug`, `hx-learn`, `hx-discover` · À la demande : `hx-security-audit`, `hx-explain`, `hx-dream`, `hx-update` |
 | **Règles de suivi de PR** | `.claude/skills/steward/SKILL.md`, lu par le `/ship` et le `/steward` de Claude Code et par PR Steward : commandes `hx`, archive OpenSpec en dernier commit, revue automatique laissée à l'auteur |
 | **7 agents** | `hx-explorer`, `hx-implementer`, `hx-spec-reviewer`, `hx-code-reviewer`, `hx-security-reviewer`, `hx-architect`, `hx-verifier` |
-| **4 rules** | `openspec` · `testing` · `architecture` (feature-first, proportionnée) · `comments` (aucun par défaut, liste fermée d'exceptions) |
+| **4 rules** | `openspec` · `testing` · `architecture` (feature-first, proportionnée) · `comments` (comme le code voisin ; un commentaire qui contredit le code est bloquant) |
 | **5 hooks** | `SessionStart` : prochaine action de chaque change · `UserPromptSubmit` : ton « livre <change> » noté comme un clic · `PreToolUse` : rappel sur un fichier sensible, `/hx-ship` refusé à Claude sans ta décision (clic « livrer » ou « livre <change> ») ni indice suffisant · `PostToolUse` : lint du fichier édité, réponse à « Livraison » notée · `Stop` : contrôles rapides et chemins protégés avant de rendre la main |
 | **Autres harness** (si `tools`) | `AGENTS.md` · `.codex/` · `.opencode/` · `.agents/` · `.dsh/`, générés par `hx adapters` ([détail](#autres-harness)) |
-| **CLI `hx`** | `check` (openspec, archives, pistes, trace `@scenario`, lint, typecheck, arch, test) · `run` (une commande du contrat) · `status` (état des runs) · `confidence` (livraison automatique) · `ship-gate` (garde de livraison) · `worktree` · `doctor` · `adapters` (fichiers des autres harness) · `stats` (mesures d'élagage) · `trace` · `detect` · `migrate` · `openspec` (version épinglée) |
+| **CLI `hx`** | `check` (openspec, archives, pistes, trace `@scenario`, lint, typecheck, arch, test) · `run` (une commande du contrat) · `status` (état des runs) · `confidence` (livraison automatique) · `review-record` (compteurs de revue tirés du journal des constats) · `review-delta` (ce que la revue de PR doit relire) · `ship-gate` (garde de livraison) · `incident` (environnement cassé signalé par l'agent, montré à la session suivante) · `worktree` · `doctor` · `adapters` (fichiers des autres harness) · `stats` (mesures d'élagage) · `trace` · `detect` · `migrate` · `openspec` (version épinglée) |
 
 <details>
 <summary><b>Permissions</b> : pourquoi aucune confirmation n'est imposée</summary>
