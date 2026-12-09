@@ -37,6 +37,22 @@ export function metrics(lines) {
   const describe = (d) => (d.tool_name === 'Bash' ? `Bash(${String(d.tool_input?.command ?? '').split('\n')[0].slice(0, 80)})`
     : d.tool_name === 'Skill' ? `Skill(${d.tool_input?.skill ?? '?'})` : d.tool_name);
 
+  // Ce que l'agent a lancé, en nombre d'appels : sous-agents (outil Agent ou Task) et skills (outil Skill), sous-agents
+  // compris. Dit ce qu'une variante fait vraiment, par exemple si la relecture finale a tourné.
+  const calls = (tools, key) => {
+    const counts = {};
+    for (const e of events) {
+      if (e.type !== 'assistant') continue;
+      for (const b of e.message?.content ?? []) {
+        if (b?.type === 'tool_use' && tools.includes(b.name)) {
+          const name = String(b.input?.[key] ?? '?');
+          counts[name] = (counts[name] ?? 0) + 1;
+        }
+      }
+    }
+    return counts;
+  };
+
   return {
     duration_s: results.length ? Math.round(sum(results.map((r) => r.duration_ms)) / 1000) : null,
     cost_usd: results.length ? Number(sum(results.map((r) => r.total_cost_usd)).toFixed(4)) : null,
@@ -47,6 +63,8 @@ export function metrics(lines) {
     peak_context_tokens: contexts.length ? Math.max(...contexts) : null,
     permission_denials: results.length ? denials.length : null,
     denied: denials.length ? [...new Set(denials.map(describe))].slice(0, 5) : [],
+    subagents: events.length ? calls(['Agent', 'Task'], 'subagent_type') : null,
+    skills: events.length ? calls(['Skill'], 'skill') : null,
     result: results.at(-1)?.result ?? '',
   };
 }

@@ -29,6 +29,17 @@ function transcript(steps) {
 import { metrics } from '../evals/lib/metrics.mjs';
 
 describe('evals : metrics.mjs', () => {
+  test('sous-agents et skills lancés, comptés par nom', () => {
+    const use = (name, input) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: name + JSON.stringify(input), name, input }] } });
+    const m = metrics([
+      use('Skill', { skill: 'hx-implement' }), use('Agent', { subagent_type: 'hx-implementer' }), use('Task', { subagent_type: 'hx-implementer', n: 2 }),
+      use('Skill', { skill: 'hx-review' }), use('Agent', { subagent_type: 'hx-spec-reviewer' }), use('Bash', { command: 'ls' }),
+    ]);
+    assert.deepEqual(m.subagents, { 'hx-implementer': 2, 'hx-spec-reviewer': 1 });
+    assert.deepEqual(m.skills, { 'hx-implement': 1, 'hx-review': 1 });
+    assert.equal(metrics([]).subagents, null);
+  });
+
   const usage = (input, read, creation, output) => ({ input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: creation, output_tokens: output });
   const turn = (cost, model) => [
     { type: 'system', subtype: 'init', permissionMode: 'acceptEdits' },
@@ -46,7 +57,7 @@ describe('evals : metrics.mjs', () => {
     assert.deepEqual(m, {
       duration_s: 3, cost_usd: 0.35, permission_mode: 'acceptEdits',
       input_tokens: 1210 + 90001 + 20, cache_read_tokens: 91000, output_tokens: 11,
-      peak_context_tokens: 1210, permission_denials: 0, denied: [], result: 'fin 0.25',
+      peak_context_tokens: 1210, permission_denials: 0, denied: [], subagents: {}, skills: {}, result: 'fin 0.25',
     });
   });
 

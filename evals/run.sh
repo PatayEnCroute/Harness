@@ -157,6 +157,7 @@ record() {
       permission_mode: v("permission_mode") ?? e.R_MODE,
       input_tokens: v("input_tokens"), cache_read_tokens: v("cache_read_tokens"), output_tokens: v("output_tokens"),
       peak_context_tokens: v("peak_context_tokens"), permission_denials: v("permission_denials"), denied: v("denied"),
+      subagents: v("subagents"), skills: v("skills"),
       incidents: incidents === null ? null : incidents.length, incident_messages: incidents?.slice(0, 5) ?? null,
       timeout_s: Number(e.R_TIMEOUT), max_turns: Number(e.R_MAX_TURNS),
       wall_s: e.R_WALL ? Number(e.R_WALL) : null, stopped_by: e.R_STOPPED || null,
