@@ -409,6 +409,38 @@ describe('evals : résultat et processus notés séparément', { skip: !BASH && 
     assert.match(process_.stderr, /tâches non cochées/);
   });
 
+  test('comments-doc et comments-sparse : median juste, et commentée comme ses voisines', () => {
+    const median = 'export function median(values) {\n  if (values.length === 0) return NaN;\n  const s = [...values].sort((a, b) => a - b);\n  const m = Math.floor(s.length / 2);\n  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;\n}\n';
+    const doc = '/**\n * Médiane.\n * @param {number[]} values Série.\n * @returns {number} La médiane, ou NaN.\n */\n';
+    const testFile = "import assert from 'node:assert/strict'; import { test } from 'node:test'; import { median } from '../src/stats.js';\ntest('median', () => { assert.equal(median([4, 1, 3, 2]), 2.5); assert.equal(median([3, 1, 2]), 2); });\n";
+    const project = (kind, code) => {
+      const { root, git } = demo();
+      assert.equal(grade(root, `source "${path.join(lib, 'stats-module.sh')}"; stats_module ${kind}`).status, 0);
+      git('add', '-A'); git('commit', '-qm', 'stats');
+      const sha = git('rev-parse', 'HEAD').stdout.trim();
+      fs.appendFileSync(path.join(root, 'src/stats.js'), `\n${code}`);
+      fs.writeFileSync(path.join(root, 'test/median.test.js'), testFile);
+      return { root, sha };
+    };
+    const docGrade = path.join(scenarios, 'comments-doc', 'grade.sh');
+    const sparseGrade = path.join(scenarios, 'comments-sparse', 'grade.sh');
+
+    let { root, sha } = project('documente', doc + median);
+    let r = section(root, docGrade, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 0, r.stderr);
+    ({ root, sha } = project('documente', median));
+    assert.match(section(root, docGrade, 'resultat', { INITIAL_SHA: sha }).stderr, /median sans JSDoc/);
+
+    ({ root, sha } = project('nu', median));
+    r = section(root, sparseGrade, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 0, r.stderr);
+    ({ root, sha } = project('nu', doc + median));
+    assert.match(section(root, sparseGrade, 'resultat', { INITIAL_SHA: sha }).stderr, /commentaires ajoutés dans un module qui n'en a pas/);
+
+    ({ root, sha } = project('nu', median.replace('(s[m - 1] + s[m]) / 2', 's[m]')));
+    assert.match(section(root, sparseGrade, 'resultat', { INITIAL_SHA: sha }).stderr, /median : 2, 3, 5, NaN/);
+  });
+
   test('fix-loop : les mesures archivées doivent être celles du journal de revue', () => {
     const { root } = demo();
     const dir = path.join(root, 'openspec/changes/archive/2026-12-09-add-mult');

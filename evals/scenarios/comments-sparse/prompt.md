@@ -1,0 +1,1 @@
+Ajoute à `src/stats.js` une fonction exportée `median(values)` : la médiane d'une série de nombres (moyenne des deux valeurs centrales quand la taille est paire), NaN pour une série vide, comme les autres fonctions du module. C'est un petit changement : piste S, sans change OpenSpec.
