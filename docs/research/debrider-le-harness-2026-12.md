@@ -91,7 +91,7 @@ L'article mesure le **résultat** (ticket résolu) et le coût. Plusieurs de nos
 ## Ordre proposé
 
 1. **Evals d'abord** (écarts 6 et biais) : sans elles, les A/B suivants mesurent le processus ou l'environnement.
-2. **Écart 1**, le plus coûteux : A/B sur un change de 5 tâches liées, Sonnet et Opus, `--runs 10`. Scénario `implement-m5` **prêt** le 08/12/2026 ; campagne à lancer.
+2. **Écart 1**, le plus coûteux : A/B sur un change de 5 tâches liées, Sonnet et Opus, `--runs 10`. Sonnet mesuré le 09/12/2026 : boucle unique 10/10 à 0,75 $, `hx-implement` actuel 9/10 à 1,52 $ ([journal](../elagage.md#journal)). Opus à mesurer avant décision.
 3. **Écarts 2 à 5**, un par un, chacun avec sa mesure dans le [journal](../elagage.md#journal).
 4. Relancer la grille à chaque nouveau modèle : `/doctor prompt-audit` dans Claude Code sur le template, `/claude-api harness-audit` sur `evals/` et les hooks.
 
