@@ -336,6 +336,13 @@ describe('CI : actions épinglées par SHA de commit', () => {
     assert.deepEqual(unknown, ['actions/cache']);
   });
 
+  test('sync-pins aligne les majeures citées en doc sur la CI, sans toucher aux actions hors CI', async () => {
+    const { sync } = await import(pathToFileURL(path.join(repo, 'scripts', 'sync-pins.mjs')).href);
+    const ci = new Map([['astral-sh/setup-uv', `${'b'.repeat(40)} # v10.4.2`]]);
+    const { text } = sync('avec uv, `astral-sh/setup-uv@v7` ; Java : `actions/setup-java@v6`', ci);
+    assert.equal(text, 'avec uv, `astral-sh/setup-uv@v10` ; Java : `actions/setup-java@v6`');
+  });
+
   test('Dependabot met à jour les actions, dans le repo et dans les projets générés', () => {
     for (const file of [path.join(repo, '.github', 'dependabot.yml'), path.join(shipped, 'dependabot.yml')]) {
       assert.match(read(file), /package-ecosystem: github-actions/, file);
