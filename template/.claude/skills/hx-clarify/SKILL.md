@@ -21,11 +21,3 @@ Une question coûte une minute ; une spec fausse coûte un change entier. Mais u
 5. Rédige un **brief** de 10 lignes au plus : besoin, périmètre, non-objectifs, scénarios clés en WHEN/THEN, contraintes.
 
 Ensuite : `/opsx:propose` avec ce brief, puis la porte de cadrage de `hx-triage`. Le brief y sert de référence : la spec doit le couvrir, sans rien de plus.
-
-## Pièges
-
-| Pensée | Réalité |
-|---|---|
-| « Je demande tout, au cas où » | Cinq questions au plus, celles qui changent la spec |
-| « Je suppose, ça ira plus vite » | Une supposition non dite devient un bug spécifié |
-| « Question ouverte : qu'en penses-tu ? » | Toujours une réponse par défaut, concrète |

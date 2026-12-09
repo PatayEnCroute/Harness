@@ -93,13 +93,3 @@ Charge : <lignes chargées à chaque session> → <après> · rules <avant> → 
 ```
 
 Validé : applique le plan. Une note fusionnée ou oubliée se retire avec `git rm <fichier>`. Si une rule ou la carte a changé, lance `node .harness/hx.mjs check`. Puis un seul commit, `hx-dream : consolidation de la mémoire`, dont le corps reprend le tableau du journal : c'est lui qui retrouve ce qui a été oublié.
-
-## Pièges
-
-| Pensée | Réalité |
-|---|---|
-| « Je réécris tout, ce sera plus propre » | Une note nette reste telle quelle : réécrire coûte une relecture à l'utilisateur |
-| « Je garde tout, au cas où » | Garder sans raison, c'est ne pas rêver : chaque verdict « garder » a sa raison |
-| « J'ajoute la bonne pratique qui manque » | Rien d'inventé : seulement ce que les sources disent |
-| « Je corrige `CLAUDE.md` ou un skill hx-* au passage » | Fichiers du template : proposition dans `docs/learnings/harness.md` |
-| « Cette règle est vérifiée par le lint, je retire aussi le lint » | Le contrôle reste toujours ; seule la prose qui le répète part |
