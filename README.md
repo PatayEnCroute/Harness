@@ -254,6 +254,7 @@ Un fichier générique s'améliore dans Harness, pas dans le projet. Les fichier
 npm test                # unitaires, hermétiques
 npm run test:contract   # contrat OpenSpec sur la version épinglée (réseau)
 npm run parity          # parité des harness : tableau à jour, plancher, mêmes décisions de hooks
+npm run sync-pins       # recopie les SHA d'actions de ci.yml dans les workflows livrés (après une PR Dependabot)
 npm run e2e             # 5 stacks, cycle OpenSpec complet, copier update, lanceur npx, tous les harness
 npm run evals           # agents headless notés de façon déterministe (local, sans clé d'API)
 ```
@@ -275,7 +276,7 @@ Un seul workflow, [`ci.yml`](.github/workflows/ci.yml) ([dernières exécutions]
 
 Le job `parité des harness` publie le tableau de parité dans le résumé de son exécution. Pas d'evals en CI : elles tournent en local, avec ta session Claude Code ([`evals/README.md`](evals/README.md)).
 
-Les actions GitHub sont épinglées par SHA et tenues à jour par [Dependabot](.github/dependabot.yml) ; les SHA de [`hx-check.yml.jinja`](template/.github/workflows/hx-check.yml.jinja), le workflow installé dans les projets, suivent ceux de `ci.yml` (vérifié par un test). Les versions de Copier et de la CLI Codex utilisées en CI sont épinglées en tête de `ci.yml`.
+Les actions GitHub sont épinglées par SHA et tenues à jour par [Dependabot](.github/dependabot.yml) ; les SHA de [`hx-check.yml.jinja`](template/.github/workflows/hx-check.yml.jinja), le workflow installé dans les projets, suivent ceux de `ci.yml` (vérifié par un test) : sur une PR Dependabot en échec, `npm run sync-pins` les recopie. Les versions de Copier et de la CLI Codex utilisées en CI sont épinglées en tête de `ci.yml`.
 
 **Publier une version** : sur `main`, la section « Non publié » de `CHANGELOG.md` devient la version, puis `git tag vX.Y.Z && git push origin vX.Y.Z`. Les projets suivent les tags.
 

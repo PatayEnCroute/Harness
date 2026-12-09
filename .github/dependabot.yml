@@ -1,6 +1,7 @@
 # Mises à jour des actions épinglées par SHA dans .github/workflows/.
 # Le workflow livré par le template (template/.github/workflows/*.jinja) n'est pas vu par Dependabot :
-# tests/template.test.mjs impose qu'il épingle les mêmes SHA, donc une PR Dependabot le signale en échec.
+# tests/template.test.mjs impose qu'il épingle les mêmes SHA, donc une PR Dependabot le signale en échec :
+# lancer `npm run sync-pins` sur la branche de la PR, puis pousser.
 version: 2
 updates:
   - package-ecosystem: github-actions
