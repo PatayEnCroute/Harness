@@ -84,7 +84,7 @@ flowchart LR
 
 1. **Cadrage** (avec l'utilisateur) — jusqu'à la porte, **seul arrêt prévu**. L'utilisateur y vérifie que la spec dit ce qu'il a demandé (`x-validated`). En M avec `design.md` et en L, un `hx-architect` neuf conteste d'abord le cadrage.
 2. **Run** (sans lui) — `hx-implement` → `hx-verify` → `hx-review`, dans le worktree du change. Arrêt seulement sur un blocage listé. Finit par un rapport : hypothèses à confirmer, revue, mineurs.
-3. **Livraison** (l'utilisateur) — un clic à la question « Livraison » : mineurs et livraison en un geste, puis `/hx-ship`. L'archive reste le dernier commit. **Livraison automatique** (piste M, `ship.auto`) : si `hx confidence` l'autorise, le run enchaîne `/hx-ship`, ouvre la PR en brouillon, attend la CI, puis `hx-review --pr` publie la revue en commentaire. Score sous le seuil mais plafond atteignable : **boucle de correction** d'abord (mineurs appliqués, diff relu par des sous-agents neufs, au plus `ship.max_rounds` tours). Jamais de merge.
+3. **Livraison** (l'utilisateur) — un clic à la question « Livraison » : mineurs et livraison en un geste, puis `/hx-ship`. L'archive reste le dernier commit. **Livraison automatique** (piste M, `ship.auto`) : si `hx confidence` l'autorise, le run enchaîne `/hx-ship`, ouvre la PR en brouillon, attend la CI, puis `hx-review --pr` publie en commentaire les constats du run et une relecture du seul code ajouté depuis (`hx review-delta`). Score sous le seuil mais plafond atteignable : **boucle de correction** d'abord (mineurs appliqués, diff relu par des sous-agents neufs, au plus `ship.max_rounds` tours). Jamais de merge.
 
 > **Pourquoi un worktree par run ?** `trace` et `pistes` portent sur tous les changes d'un dossier : deux changes au même endroit se gêneraient. Le dossier principal reste libre pour cadrer le suivant.
 >
@@ -168,7 +168,7 @@ Projet existant : les rules de stack viennent des conventions observées dans le
 | Point | Usage |
 |---|---|
 | `config.yaml` | Contexte (renvoi vers `CLAUDE.md`), règles d'écriture par artefact, `apply` renvoyé vers `hx-implement` |
-| `.openspec.yaml › x-*` | `x-track`, `x-validated`, mesures `x-gate-*`, `x-review-*` (dont `x-review-unreviewed` et `x-review-rounds`, pour la boucle de correction) et `x-run-assumptions` (lues par `hx stats` et `hx confidence`) |
+| `.openspec.yaml › x-*` | `x-track`, `x-validated`, mesures `x-gate-*`, `x-review-*` (comptés par `hx review-record` depuis le journal `review.jsonl`, dont `x-review-unreviewed`, `x-review-rounds` et `x-review-head`) et `x-run-assumptions` (lues par `hx stats` et `hx confidence`) |
 | Markdown des specs et changes | Lu directement par `hx trace`, les pistes et les hooks : rapide, hors ligne |
 | CLI `--json` | Utilisée par les skills ; chaque hypothèse est vérifiée par le test de contrat |
 | Schéma custom | **Non** : pas d'héritage de schéma, un fork serait à maintenir |
@@ -187,7 +187,7 @@ Projet existant : les rules de stack viennent des conventions observées dans le
 | `hx-tdd` · `hx-debug` | Rouge → vert → refactor · reproduire → isoler → corriger |
 | `hx-implement` | Boucle unique, TDD et commit par tâche, relecture indépendante à la fin (`hx-review`) ; exige `x-validated` ; enchaîne le run |
 | `hx-verify` | Aucune fin déclarée sans preuve fraîche |
-| `hx-review` | Relecteurs en parallèle, filtre des faux positifs, rapport `run-report.md`, boucle de correction si le score est sous le seuil mais atteignable ; `--pr` : revue publiée en commentaire de PR |
+| `hx-review` | Relecteurs en parallèle, filtre des faux positifs, rapport `run-report.md`, boucle de correction si le score est sous le seuil mais atteignable ; constats consignés dans `review.jsonl`, compteurs par `hx review-record` ; `--pr` : seul le code ajouté depuis la revue du run est relu (`hx review-delta`), publié en commentaire de PR |
 | `hx-ship` | Base reprise, archive en dernier commit, PR, suivi CI ; lancé par un clic « livrer » de l'utilisateur, ou seul si `hx confidence` l'autorise |
 | `hx-update` | Mise à jour du harness (`copier update`), conflits tranchés en choix cliquables, sans commande à taper |
 | `hx-adr` · `hx-learn` · `hx-discover` | ADR « besoin d'abord » · capitaliser une leçon · specs depuis le code existant |
@@ -196,7 +196,7 @@ Projet existant : les rules de stack viennent des conventions observées dans le
 | Agent | Rôle | Écrit ? |
 |---|---|---|
 | `hx-explorer` | Cartographier le code et l'impact (modèle `haiku`) | non |
-| `hx-implementer` | Réaliser **une** tâche en TDD | oui |
+| `hx-implementer` | Réaliser **une** tâche lourde, isolée ou parallèle en TDD, à la demande de `hx-implement` | oui |
 | `hx-spec-reviewer` | Le code respecte-t-il les scénarios ? | non |
 | `hx-code-reviewer` | Qualité, simplicité, sur-ingénierie, règle de dépendance | non |
 | `hx-security-reviewer` | Secrets, injection, dépendances | non |
@@ -213,7 +213,7 @@ Seul `hx-explorer` fixe son modèle ; les autres héritent de la session. Hors d
 | `openspec` | `openspec/**` | SHALL/MUST, scénarios WHEN/THEN testables |
 | `testing` | fichiers de test | Tag `@scenario`, un comportement par test |
 | `architecture` | fichiers source | Feature-first, règle de dépendance, « pas de besoin, pas de couche » |
-| `comments` | fichiers source | Aucun commentaire par défaut ; un commentaire qui contredit le code est bloquant |
+| `comments` | fichiers source | Comme le code voisin ; un commentaire qui contredit le code est bloquant |
 | `stack-*` | globs de la stack | Idiomes et conventions, rédigés par `/hx-setup` |
 
 | Hook | Action |
@@ -470,7 +470,7 @@ Les scripts `hx` sont en `.mjs` sans dépendance (OpenSpec impose déjà Node �
 | Un autre harness change de format (hooks, sous-agents) | Une seule couche à corriger (`adapters.mjs`) ; fichiers validés en CI par de vrais outils là où c'est possible ; `hx doctor` par harness ; sinon, vu à l'usage (§6) |
 | Un harness prend du retard sur Claude Code | Niveaux de parité prouvés en CI, plancher de 66 %, tableau publié ([`parite.md`](parite.md)) |
 | Fichier généré édité à la main, ou périmé | `hx check`, `hx doctor` et le hook de démarrage le signalent ; `hx adapters` régénère |
-| Livraison automatique d'un mauvais change | Opt-in, piste M seule ; indice calculé sur les fichiers et git, pas sur l'avis de l'agent ; PR en brouillon, revue neuve en commentaire ; jamais de merge |
+| Livraison automatique d'un mauvais change | Opt-in, piste M seule ; indice calculé sur les fichiers et git, pas sur l'avis de l'agent ; PR en brouillon, revue en commentaire (constats du run + code ajouté depuis) ; jamais de merge |
 | Lourdeur | Pistes S/M/L ; élagage mesuré |
 | Valeur du harness non démontrée face aux modèles forts | P12 ; A/B de P8 avant toute nouvelle fonction |
 | Claude Code rend un composant natif | P13 ; changelog de Claude Code relu à chaque revue d'élagage |
