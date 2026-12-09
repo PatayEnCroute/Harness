@@ -1084,6 +1084,87 @@ function commitsAfterMeasures(root, change, base) {
     .stdout.split(/\r?\n/).filter(Boolean).length;
 }
 
+// Journal de revue d'un change (review.jsonl, tenu par hx-review) : une ligne par tour de relecture
+// {"round":1,"head":"<sha relu>"}, une ligne par constat
+// {"round":1,"severity":"important","where":"src/a.js:12","what":"…","outcome":"corrigé"}. Le modèle juge chaque
+// constat ; hx en tire les compteurs x-review-* (jamais tenus de tête sur plusieurs tours) et le tableau du rapport.
+// outcome : corrigé (après la relecture de son tour, donc pas encore relu au tour suivant), appliqué (avant une
+// relecture : mineur ou important repris dans la boucle), proposé (mineur non appliqué), reporté (important hors du
+// change), écarté (faux positif). reason obligatoire pour reporté et écarté.
+export const REVIEW_FILE = 'review.jsonl';
+const REVIEW_OUTCOMES = {
+  bloquant: ['corrigé', 'appliqué', 'écarté'],
+  important: ['corrigé', 'appliqué', 'reporté', 'écarté'],
+  mineur: ['proposé', 'appliqué', 'écarté'],
+};
+
+export function readReview(dir) {
+  const rounds = [];
+  const findings = [];
+  const errors = [];
+  const text = readText(path.join(dir, REVIEW_FILE));
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    const at = `ligne ${i + 1}`;
+    let e;
+    try { e = JSON.parse(line); } catch { errors.push(`${at} : JSON invalide`); return; }
+    if (!isObject(e) || !Number.isInteger(e.round) || e.round < 1) { errors.push(`${at} : round entier ≥ 1 attendu`); return; }
+    if (e.severity === undefined) {
+      if (typeof e.head !== 'string' || !/^[0-9a-f]{7,40}$/i.test(e.head)) errors.push(`${at} : head (commit relu) attendu`);
+      else if (e.round !== rounds.length + 1) errors.push(`${at} : tour ${e.round} hors d'ordre (attendu ${rounds.length + 1})`);
+      else rounds.push({ round: e.round, head: e.head });
+      return;
+    }
+    const allowed = REVIEW_OUTCOMES[e.severity];
+    if (!allowed) errors.push(`${at} : severity bloquant, important ou mineur attendue`);
+    else if (!allowed.includes(e.outcome)) errors.push(`${at} : outcome ${e.outcome ?? 'absent'} impossible pour un ${e.severity} (${allowed.join(', ')})`);
+    else if (e.round > rounds.length) errors.push(`${at} : tour ${e.round} sans ligne de tour {"round":${e.round},"head":…} avant`);
+    else if (!String(e.where ?? '').trim() || !String(e.what ?? '').trim()) errors.push(`${at} : where (fichier:ligne) et what attendus`);
+    else if (['reporté', 'écarté'].includes(e.outcome) && !String(e.reason ?? '').trim()) errors.push(`${at} : reason attendue pour ${e.outcome}`);
+    else findings.push({ round: e.round, severity: e.severity, where: e.where, what: e.what, outcome: e.outcome, reason: e.reason ?? null });
+  });
+  return { exists: text !== '', rounds, findings, errors };
+}
+
+export function reviewMeasures({ rounds, findings }) {
+  const last = rounds.length;
+  const n = (f) => findings.filter(f).length;
+  return {
+    'x-review-confirmed': n((f) => f.severity !== 'mineur' && f.outcome !== 'écarté'),
+    'x-review-discarded': n((f) => f.outcome === 'écarté'),
+    'x-review-unreviewed': n((f) => f.outcome === 'corrigé' && f.round === last),
+    'x-review-minors': n((f) => f.outcome === 'proposé' || f.outcome === 'reporté'),
+    'x-review-deferred': n((f) => f.outcome === 'reporté'),
+    'x-review-rounds': last,
+    'x-review-head': rounds.at(-1)?.head ?? null,
+  };
+}
+
+// Remplace ou ajoute des clés de premier niveau de .openspec.yaml, sans toucher aux autres lignes.
+export function writeChangeMeta(dir, values) {
+  const file = path.join(dir, '.openspec.yaml');
+  const lines = readText(file).split(/\r?\n/);
+  if (lines.at(-1) === '') lines.pop();
+  for (const [key, value] of Object.entries(values)) {
+    const i = lines.findIndex((l) => l.startsWith(`${key}:`));
+    if (i >= 0) lines[i] = `${key}: ${value}`;
+    else lines.push(`${key}: ${value}`);
+  }
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+}
+
+const SEVERITY_ORDER = ['bloquant', 'important', 'mineur'];
+export function formatReviewTables({ findings }) {
+  const sorted = [...findings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || a.round - b.round);
+  const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  const next = (f) => ({ corrigé: `corrigé (tour ${f.round})`, appliqué: 'appliqué', proposé: 'proposé', reporté: `reporté : ${f.reason}`, écarté: `écarté : ${f.reason}` })[f.outcome];
+  const table = ['| Gravité | Fichier:ligne | Constat | Suite (corrigé, proposé, écarté et pourquoi) |', '|---|---|---|---|',
+    ...sorted.map((f) => `| ${f.severity} | \`${cell(f.where)}\` | ${cell(f.what)} | ${cell(next(f))} |`)];
+  const minors = sorted.filter((f) => f.outcome === 'proposé' || f.outcome === 'reporté')
+    .map((f) => `- ${f.severity === 'important' ? '**important** · ' : ''}${f.what} (\`${f.where}\`)${f.reason ? ` : ${f.reason}` : ''}`);
+  return `### Revue\n${sorted.length ? table.join('\n') : 'Aucun constat.'}\n\n### Mineurs proposés (non appliqués)\n${minors.length ? minors.join('\n') : 'Aucun'}`;
+}
+
 // Ce que la revue d'une PR doit encore relire : les commits de code posés après la dernière relecture du run
 // (x-review-head dans .openspec.yaml, change en cours ou archivé), hors base reprise, merges et openspec/
 // (archive, rapport, mesures). Correctifs de CI et corrections non relues y tombent ; le code déjà relu, non.
@@ -1702,6 +1783,32 @@ function cmdStats(root, args) {
   return 0;
 }
 
+function cmdReviewRecord(root, args) {
+  const opts = parseFlags(args);
+  const active = listChanges(root).map((c) => c.name);
+  const change = opts._[0] ?? (active.length === 1 ? active[0] : undefined);
+  const dir = change && listChanges(root).find((c) => c.name === change)?.dir;
+  if (!dir) {
+    console.error(`usage : hx review-record <change> (changes en cours : ${active.join(', ') || 'aucun'})`);
+    return 2;
+  }
+  const review = readReview(dir);
+  if (!review.exists) {
+    console.error(`hx review-record : ${path.relative(root, path.join(dir, REVIEW_FILE))} absent (une ligne par tour, une par constat : voir hx-review)`);
+    return 1;
+  }
+  if (review.errors.length || !review.rounds.length) {
+    console.error(`hx review-record : ${REVIEW_FILE} invalide, mesures inchangées`);
+    for (const e of review.errors.length ? review.errors : ['aucun tour de relecture ({"round":1,"head":"<sha>"})']) console.error(`  - ${e}`);
+    return 1;
+  }
+  const measures = reviewMeasures(review);
+  writeChangeMeta(dir, measures);
+  console.log(`hx review-record : .openspec.yaml mis à jour (${Object.entries(measures).map(([k, v]) => `${k.replace('x-review-', '')} ${String(v).slice(0, 7)}`).join(' · ')})`);
+  console.log(`\n${formatReviewTables(review)}`);
+  return 0;
+}
+
 function cmdReviewDelta(root, args) {
   const opts = parseFlags(args);
   const active = listChanges(root).map((c) => c.name);
@@ -1834,6 +1941,9 @@ const HELP = `hx : contrat de commandes du harness
   hx confidence [<change>] [--json]
                       indice de confiance d'un run terminé : 0 si le harness peut lancer /hx-ship seul, 1 sinon ;
                       plafond atteignable et suite (livrer, corriger, rendre la main)
+  hx review-record [<change>]
+                      compte les constats de review.jsonl (journal de revue) dans les x-review-* de .openspec.yaml,
+                      et affiche les tableaux « Revue » et « Mineurs proposés » du rapport
   hx review-delta [<change>] [--json]
                       ce que la revue d'une PR doit relire : rien, les commits de code posés après la relecture
                       du run (x-review-head), ou toute la PR
@@ -1865,6 +1975,7 @@ export function main(argv = process.argv.slice(2), root = path.resolve(path.dirn
     case 'incident': return cmdIncident(root, rest);
     case 'confidence': return cmdConfidence(root, rest);
     case 'review-delta': return cmdReviewDelta(root, rest);
+    case 'review-record': return cmdReviewRecord(root, rest);
     case 'openspec': return cmdOpenspec(root, rest);
     case undefined: case 'help': case '--help': case '-h':
       console.log(HELP);

@@ -120,10 +120,13 @@ describe('cohérence et budgets', () => {
 
   test('livraison automatique : hx confidence décide, hx-ship la refuse sans lui, la PR est relue en commentaire', () => {
     const review = read(path.join(claude, 'skills', 'hx-review', 'SKILL.md'));
-    for (const key of ['x-review-minors', 'x-review-deferred', 'x-run-assumptions']) assert.match(review, new RegExp(`\`${key}: <n>\``), key);
+    // Les compteurs de revue viennent de hx review-record (journal review.jsonl) ; seules les hypothèses restent écrites à la main.
+    assert.match(review, /`node \.harness\/hx\.mjs review-record <change>`/);
+    assert.match(review, /`x-run-assumptions: <n>`/);
+    for (const outcome of ['corrigé', 'appliqué', 'proposé', 'reporté', 'écarté']) assert.ok(review.includes(`\`${outcome}\``), outcome);
+    assert.doesNotMatch(review, /`x-review-(minors|deferred|unreviewed|rounds|confirmed|discarded): <n>`/, 'compteur de revue tenu à la main');
     assert.match(review, /`node \.harness\/hx\.mjs confidence <change>`/);
     assert.match(review, /\*\*Sortie 0\*\* \(livraison automatique\) : enchaîne `\/hx-ship <change>`/);
-    for (const key of ['x-review-unreviewed', 'x-review-rounds']) assert.match(review, new RegExp(`\`${key}: <n>\``), key);
     const loop = review.slice(review.indexOf('## Boucle de correction'), review.indexOf("## Revue d'une PR"));
     assert.match(loop, /`Suite : corriger`/);
     assert.match(loop, /sous-agents neufs, sur le seul diff depuis le dernier commit relu/);

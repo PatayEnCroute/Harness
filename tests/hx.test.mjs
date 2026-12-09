@@ -22,6 +22,8 @@ import {
   formatConfidence,
   reviewDelta,
   formatReviewDelta,
+  readReview,
+  reviewMeasures,
   createWorktree,
   formatStats,
   formatStatus,
@@ -1117,5 +1119,86 @@ describe('review-delta : la revue de PR ne relit que le code posé après la rel
     assert.match(reviewDelta(root, 'add-mult').reason, /introuvable/);
     assert.match(reviewDelta(root, 'inconnu').reason, /change introuvable/);
     assert.equal(main(['review-delta', 'add-mult', '--json'], root), 0);
+  });
+});
+
+describe('review-record : hx compte les constats du journal de revue, le modèle ne fait que les juger', () => {
+  const sha1 = 'a'.repeat(40);
+  const sha2 = 'b'.repeat(40);
+  const line = (o) => JSON.stringify(o);
+  // Deux tours : au premier, un bloquant corrigé, un important reporté, un faux positif, deux mineurs proposés ;
+  // au second (boucle), un mineur appliqué avant la relecture, puis un important corrigé après elle (pas encore relu).
+  const journal = [
+    line({ round: 1, head: sha1 }),
+    line({ round: 1, severity: 'bloquant', where: 'src/a.js:3', what: 'division par zéro', outcome: 'corrigé' }),
+    line({ round: 1, severity: 'important', where: 'src/b.js:9', what: 'cache global', outcome: 'reporté', reason: 'autre feature' }),
+    line({ round: 1, severity: 'important', where: 'src/a.js:7', what: 'arrondi', outcome: 'écarté', reason: 'la spec demande floor' }),
+    line({ round: 1, severity: 'mineur', where: 'src/a.js:1', what: 'nom peu clair', outcome: 'appliqué' }),
+    line({ round: 1, severity: 'mineur', where: 'src/c.js:2', what: 'JSDoc paraphrase | redondante', outcome: 'proposé' }),
+    line({ round: 2, head: sha2 }),
+    line({ round: 2, severity: 'important', where: 'src/a.js:12', what: 'test manquant', outcome: 'corrigé' }),
+  ].join('\n');
+  function change(text, meta = 'schema: spec-driven\nx-track: M\nx-run-assumptions: 1\n') {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-review-'));
+    writeFiles(root, { 'openspec/changes/add-mult/.openspec.yaml': meta, ...(text === null ? {} : { 'openspec/changes/add-mult/review.jsonl': text }) });
+    return { root, dir: path.join(root, 'openspec/changes/add-mult') };
+  }
+  // main en processus, sorties capturées (le hx du template vise son propre dossier, pas le cwd).
+  const run = (root, ...args) => {
+    const { log, error } = console;
+    const stdout = [];
+    const stderr = [];
+    console.log = (...a) => stdout.push(a.join(' '));
+    console.error = (...a) => stderr.push(a.join(' '));
+    try {
+      return { status: main(args, root), stdout: stdout.join('\n'), stderr: stderr.join('\n') };
+    } finally {
+      Object.assign(console, { log, error });
+    }
+  };
+
+  test('compteurs tirés des constats ; seuls les corrigés du dernier tour sont « non relus »', () => {
+    const { dir } = change(journal);
+    const r = readReview(dir);
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(reviewMeasures(r), {
+      'x-review-confirmed': 3, 'x-review-discarded': 1, 'x-review-unreviewed': 1, 'x-review-minors': 2,
+      'x-review-deferred': 1, 'x-review-rounds': 2, 'x-review-head': sha2,
+    });
+  });
+
+  test('hx review-record écrit les mesures sans toucher aux autres clés, et donne les tableaux du rapport', () => {
+    const { root, dir } = change(journal, 'schema: spec-driven\nx-track: M\nx-review-rounds: 9\nx-run-assumptions: 1\n');
+    const r = run(root, 'review-record', 'add-mult');
+    assert.equal(r.status, 0, r.stderr);
+    const meta = fs.readFileSync(path.join(dir, '.openspec.yaml'), 'utf8');
+    assert.match(meta, /^schema: spec-driven\nx-track: M\nx-review-rounds: 2\nx-run-assumptions: 1\nx-review-confirmed: 3\n/);
+    assert.match(meta, new RegExp(`x-review-head: ${sha2}\n$`));
+    assert.match(r.stdout, /\| bloquant \| `src\/a\.js:3` \| division par zéro \| corrigé \(tour 1\) \|/);
+    assert.match(r.stdout, /\| important \| `src\/a\.js:7` \| arrondi \| écarté : la spec demande floor \|/);
+    assert.match(r.stdout, /JSDoc paraphrase \\\| redondante/, 'un | du constat ne casse pas le tableau');
+    assert.match(r.stdout, /### Mineurs proposés \(non appliqués\)\n- \*\*important\*\* · cache global \(`src\/b\.js:9`\) : autre feature\n- JSDoc/);
+  });
+
+  test('journal invalide : rien n\'est écrit, chaque erreur dit sa ligne', () => {
+    const bad = [
+      line({ round: 1, head: sha1 }),
+      '{pas du json',
+      line({ round: 1, severity: 'mineur', where: 'a:1', what: 'x', outcome: 'reporté', reason: 'r' }),
+      line({ round: 1, severity: 'important', where: 'a:1', what: 'x', outcome: 'écarté' }),
+      line({ round: 2, severity: 'bloquant', where: 'a:1', what: 'x', outcome: 'corrigé' }),
+      line({ round: 3, head: sha2 }),
+    ].join('\n');
+    const { root, dir } = change(bad);
+    const r = run(root, 'review-record', 'add-mult');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ligne 2 : JSON invalide/);
+    assert.match(r.stderr, /ligne 3 : outcome reporté impossible pour un mineur/);
+    assert.match(r.stderr, /ligne 4 : reason attendue pour écarté/);
+    assert.match(r.stderr, /ligne 5 : tour 2 sans ligne de tour/);
+    assert.match(r.stderr, /ligne 6 : tour 3 hors d'ordre \(attendu 2\)/);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, '.openspec.yaml'), 'utf8'), /x-review/);
+    assert.equal(run(change(null).root, 'review-record', 'add-mult').status, 1);
+    assert.match(run(change('').root, 'review-record', 'add-mult').stderr, /absent/);
   });
 });
