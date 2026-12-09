@@ -28,13 +28,14 @@ C'est le dernier message du run : l'utilisateur doit pouvoir décider en quelque
 Si un change OpenSpec est concerné, le rapport survit aussi à la session :
 
 1. Écris-le dans `openspec/changes/<change>/run-report.md` (remplacé à chaque run). `/hx-ship` le relit, `hx status` en affiche le verdict. Ses **hypothèses** viennent du journal `run-log.md` (toutes ses lignes « Hypothèse »), plus celles de la revue : jamais de mémoire, un compactage a pu effacer la conversation.
-2. Ajoute à son `.openspec.yaml` les mesures du run, lues par `hx stats` et `hx confidence` (des entiers, 0 compris) :
+2. Ajoute à son `.openspec.yaml` les mesures du run, lues par `hx stats` et `hx confidence` (des entiers, 0 compris, sauf `x-review-head`) :
    - `x-review-confirmed: <n>` : bloquants et importants confirmés, tous tours confondus ;
    - `x-review-discarded: <n>` : écartés à l'étape 3, tous tours confondus ;
    - `x-review-unreviewed: <n>` : constats corrigés après la dernière relecture (étape 4), donc pas encore relus ;
    - `x-review-minors: <n>` : mineurs proposés et non appliqués, importants reportés compris ;
    - `x-review-deferred: <n>` : importants reportés hors du change (étape 4) ;
    - `x-review-rounds: <n>` : revues faites, 1 à la première, + 1 par tour de correction ;
+   - `x-review-head: <sha>` : dernier commit relu (étape 2), complet : la revue de la PR ne relira que le code posé après ;
    - `x-run-assumptions: <n>` : hypothèses à confirmer, toutes tâches confondues.
 3. **Livraison** : `node .harness/hx.mjs confidence <change>`. Recopie sa sortie dans la section « Livraison » du rapport. Revue non indépendante (sans sous-agents, voir `hx-implement`) : livraison par l'utilisateur, quel que soit le score.
 4. Commite le rapport et `.openspec.yaml` : `<change> : rapport de fin de run`.
@@ -101,7 +102,7 @@ Un tour :
 2. `hx-verify`.
 3. **Relecture neuve** : étapes 2 et 3 du début, avec des sous-agents neufs, sur le seul diff depuis le dernier commit relu (colonne « Relu jusqu'à ») : `git diff <relu>..HEAD -- . ':!openspec/changes/<change>/run-report.md' ':!openspec/changes/<change>/.openspec.yaml'`. Ne leur donne ni le rapport ni les constats précédents. Note le nouveau commit relu.
 4. **Corrige** les bloquants et importants confirmés (étape 4 du début), puis `hx-verify`. Les nouveaux mineurs rejoignent le rapport.
-5. **Mesures** : `x-review-rounds` + 1 ; `x-review-confirmed`, `x-review-discarded` et `x-review-deferred` ajoutent ceux du tour ; `x-review-unreviewed` = corrigés à l'étape 4 de ce tour ; `x-review-minors` = mineurs encore non appliqués.
+5. **Mesures** : `x-review-rounds` + 1 ; `x-review-head` = le commit relu à l'étape 3 ; `x-review-confirmed`, `x-review-discarded` et `x-review-deferred` ajoutent ceux du tour ; `x-review-unreviewed` = corrigés à l'étape 4 de ce tour ; `x-review-minors` = mineurs encore non appliqués.
 6. **Rapport** : réécris `run-report.md` (ligne ajoutée à « Boucle de correction », revue et mineurs à jour), relance `hx confidence`, commite (`<change> : rapport de fin de run, tour <n>`), et suis sa sortie (étape 5 ci-dessus).
 
 La boucle s'arrête quand `hx confidence` ne dit plus `Suite : corriger` : score au seuil, plafond hors d'atteinte, `ship.max_rounds` tours de correction faits après la première revue (3 par défaut), ou exclusion apparue. Un `hx-verify` qui reste rouge après 3 tentatives : rapport `Bloqué`, et tu rends la main.
@@ -131,7 +132,10 @@ Fais un tour de la boucle de correction, livraison automatique ou non, et même 
 
 Lancée par `/hx-ship` en livraison automatique, une fois la CI verte, ou à la demande. Personne n'a lu le rapport de fin de run : ce commentaire est ce que le relecteur humain lira en premier.
 
-1. **Périmètre** : la PR doit être la branche courante (`gh pr view <numéro> --json number,headRefName,baseRefName,url`), sinon arrête-toi. Base = `baseRefName`. Les relecteurs relisent `git diff <base>...HEAD`, tel que livré : base reprise, correctifs de CI et archive compris.
+1. **Périmètre** : la PR doit être la branche courante (`gh pr view <numéro> --json number,headRefName,baseRefName,url`), sinon arrête-toi. Puis `node .harness/hx.mjs review-delta <change>` : le run a déjà relu son code, seul ce qui a été posé après se relit.
+   - `rien` (archive, rapport, base reprise) : aucun relecteur. Le commentaire reprend la revue du run.
+   - `delta` (correctifs de CI, corrections non relues) : les relecteurs relisent ces seuls commits (la commande donne le diff), avec les scénarios du change.
+   - `complet` (pas de relecture du run consignée, revue à la demande) : les relecteurs relisent `git diff <baseRefName>...HEAD`.
 2. **Relecteurs et filtre** : étapes 2 et 3 ci-dessus, avec des sous-agents neufs. Ne leur donne ni le rapport de fin de run ni ses constats : la revue du run ne doit pas orienter celle-ci.
 3. **Rien n'est corrigé** : la PR est publiée, un correctif passe par l'utilisateur (« Correctif après l'archive » de `/hx-ship`).
 4. **Commentaire** : écris-le dans un fichier temporaire hors du dépôt, au format ci-dessous, puis `gh pr comment <numéro> --body-file <fichier>`.
@@ -143,11 +147,13 @@ Lancée par `/hx-ship` en livraison automatique, une fois la CI verte, ou à la 
 > **<✅ Prête pour relecture humaine | ⛔ Changements demandés : N bloquant(s)>**
 > <une phrase : ce que la PR fait, et le point qui mérite le plus l'œil du relecteur>
 
-| Confiance | Piste | Tâches | `hx check` | Trace | Relecteurs |
+| Confiance | Piste | Tâches | `hx check` | Trace | Revue |
 |---|---|---|---|---|---|
-| <score>/100 (seuil <seuil>) | M | N/N | vert | X/Y scénarios | spec · code · sécurité <si lancé> |
+| <score>/100 (seuil <seuil>) | M | N/N | vert | X/Y scénarios | run jusqu'à `<sha>` · <rien de neuf, ou n commits relus après, ou PR relue en entier> · spec · code · sécurité <si lancé> |
 
 ### Constats sur la PR
+Constats de la revue du run encore ouverts, puis ceux de la relecture de la PR (`delta` ou `complet`).
+
 | # | Gravité | Fichier:ligne | Constat | Correction proposée |
 |---|---|---|---|---|
 | 1 | 🔴 bloquant | `src/x.ts:42` | … | … |

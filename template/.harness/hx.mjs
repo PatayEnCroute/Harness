@@ -1084,6 +1084,47 @@ function commitsAfterMeasures(root, change, base) {
     .stdout.split(/\r?\n/).filter(Boolean).length;
 }
 
+// Ce que la revue d'une PR doit encore relire : les commits de code posés après la dernière relecture du run
+// (x-review-head dans .openspec.yaml, change en cours ou archivé), hors base reprise, merges et openspec/
+// (archive, rapport, mesures). Correctifs de CI et corrections non relues y tombent ; le code déjà relu, non.
+// mode « rien » : aucun code nouveau ; « delta » : relire ces commits ; « complet » : relire toute la PR.
+export function reviewDelta(root, change) {
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  const result = { change, mode: 'complet', reason: '', head: null, base: null, commits: [] };
+  const all = listChanges(root, { archived: true });
+  const found = all.find((c) => !c.archived && c.name === change)
+    ?? all.filter((c) => c.archived && /^\d{4}-\d{2}-\d{2}-(.+)$/.exec(c.name)?.[1] === change).at(-1);
+  if (!found) return { ...result, reason: `change introuvable (ni en cours ni archivé) : ${change}` };
+  const head = readChangeMeta(found.dir)['x-review-head'];
+  if (!head) return { ...result, reason: 'aucune relecture du run consignée (x-review-head absent)' };
+  result.head = head;
+  if (git('cat-file', '-e', `${head}^{commit}`).status !== 0) return { ...result, reason: `commit relu ${head} introuvable` };
+  if (git('merge-base', '--is-ancestor', head, 'HEAD').status !== 0) return { ...result, reason: `commit relu ${head} absent de l'historique de la branche` };
+  const diff = branchDiff(root);
+  if (diff.error?.includes('introuvable')) return { ...result, reason: diff.error };
+  result.base = diff.base;
+  const log = git('log', '--no-merges', '--format=%H%x09%s', `${head}..HEAD`, `^${diff.base}`, '--', '.', ':(exclude)openspec');
+  if (log.status !== 0) return { ...result, reason: 'historique git illisible' };
+  result.commits = log.stdout.split(/\r?\n/).filter(Boolean).reverse().map((line) => {
+    const [sha, subject] = line.split('\t');
+    const files = git('diff-tree', '--no-commit-id', '--name-only', '-r', sha, '--', '.', ':(exclude)openspec').stdout.split(/\r?\n/).filter(Boolean);
+    return { sha, subject, files };
+  });
+  result.mode = result.commits.length ? 'delta' : 'rien';
+  result.reason = result.commits.length
+    ? `${result.commits.length} commit(s) de code après la relecture du run (${head.slice(0, 7)})`
+    : `aucun code nouveau depuis la relecture du run (${head.slice(0, 7)}) : archive, rapport ou base reprise seulement`;
+  return result;
+}
+
+export function formatReviewDelta(r) {
+  const lines = [`Revue de PR : ${r.mode} · ${r.reason}`];
+  for (const c of r.commits) lines.push(`  ${c.sha.slice(0, 7)} ${c.subject} (${c.files.join(', ')})`);
+  if (r.mode === 'delta') lines.push(`Diff à relire : git show ${r.commits.map((c) => c.sha.slice(0, 7)).join(' ')} -- . ':(exclude)openspec'`);
+  if (r.mode === 'complet' && r.base) lines.push(`Diff à relire : git diff ${r.base}...HEAD`);
+  return lines.join('\n');
+}
+
 export function confidence(root, change) {
   const config = loadConfig(root).config ?? {};
   const ship = { ...defaultConfig().ship, ...(isObject(config.ship) ? config.ship : {}) };
@@ -1661,6 +1702,19 @@ function cmdStats(root, args) {
   return 0;
 }
 
+function cmdReviewDelta(root, args) {
+  const opts = parseFlags(args);
+  const active = listChanges(root).map((c) => c.name);
+  const change = opts._[0] ?? (active.length === 1 ? active[0] : undefined);
+  if (!change) {
+    console.error('usage : hx review-delta <change> [--json]');
+    return 2;
+  }
+  const r = reviewDelta(root, change);
+  console.log(opts.json ? JSON.stringify(r, null, 2) : formatReviewDelta(r));
+  return 0;
+}
+
 function cmdConfidence(root, args) {
   const opts = parseFlags(args);
   const active = listChanges(root).map((c) => c.name);
@@ -1780,6 +1834,9 @@ const HELP = `hx : contrat de commandes du harness
   hx confidence [<change>] [--json]
                       indice de confiance d'un run terminé : 0 si le harness peut lancer /hx-ship seul, 1 sinon ;
                       plafond atteignable et suite (livrer, corriger, rendre la main)
+  hx review-delta [<change>] [--json]
+                      ce que la revue d'une PR doit relire : rien, les commits de code posés après la relecture
+                      du run (x-review-head), ou toute la PR
   hx adapters [--tools codex,opencode,antigravity,dsh] [--check] [--force] [--parity]
                       génère les fichiers des autres harness depuis CLAUDE.md et .claude/ (sans --tools : ceux déjà choisis)
                       --check : 1 si un fichier généré est périmé · --parity : tableau de parité par harness
@@ -1807,6 +1864,7 @@ export function main(argv = process.argv.slice(2), root = path.resolve(path.dirn
     case 'stats': return cmdStats(root, rest);
     case 'incident': return cmdIncident(root, rest);
     case 'confidence': return cmdConfidence(root, rest);
+    case 'review-delta': return cmdReviewDelta(root, rest);
     case 'openspec': return cmdOpenspec(root, rest);
     case undefined: case 'help': case '--help': case '-h':
       console.log(HELP);

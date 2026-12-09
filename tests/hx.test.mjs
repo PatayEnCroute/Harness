@@ -20,6 +20,8 @@ import {
   changeState,
   confidence,
   formatConfidence,
+  reviewDelta,
+  formatReviewDelta,
   createWorktree,
   formatStats,
   formatStatus,
@@ -1063,5 +1065,57 @@ describe('incident : environnement cassé signalé par l\'agent', () => {
     const bare = tempProject(defaultConfig());
     assert.throws(() => recordIncident(bare, 'x'), /hors d'un dépôt git/);
     assert.deepEqual(readIncidents(bare), []);
+  });
+});
+
+describe('review-delta : la revue de PR ne relit que le code posé après la relecture du run', () => {
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', env });
+  const commit = (root, files, msg) => { writeFiles(root, files); git(root, 'add', '-A'); git(root, 'commit', '-qm', msg); return git(root, 'rev-parse', 'HEAD').stdout.trim(); };
+  // main, puis la branche du change : code relu par le run, puis rapport et mesures (x-review-head) commités.
+  function shipped() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-delta-'));
+    git(root, 'init', '-q', '-b', 'main');
+    commit(root, { 'src/a.js': 'a\n' }, 'base');
+    git(root, 'checkout', '-qb', 'add-mult');
+    const reviewed = commit(root, { 'src/mult.js': 'm\n', 'openspec/changes/add-mult/tasks.md': '- [x] 1.1\n' }, 'run');
+    commit(root, { 'openspec/changes/add-mult/.openspec.yaml': `x-track: M\nx-review-head: ${reviewed}\n`, 'openspec/changes/add-mult/run-report.md': 'r\n' }, 'rapport');
+    return { root, reviewed };
+  }
+
+  test('rien de neuf : le rapport commité après la relecture ne se relit pas', () => {
+    const { root } = shipped();
+    const r = reviewDelta(root, 'add-mult');
+    assert.deepEqual([r.mode, r.commits, r.base], ['rien', [], 'main']);
+    assert.match(formatReviewDelta(r), /Revue de PR : rien · aucun code nouveau/);
+  });
+
+  test('correctif de CI après la relecture : seul ce commit est à relire, même après archive et base reprise', () => {
+    const { root } = shipped();
+    const fix = commit(root, { 'src/mult.js': 'm2\n' }, 'add-mult : correctif CI');
+    git(root, 'checkout', '-q', 'main');
+    commit(root, { 'src/other.js': 'o\n' }, 'autre change mergé');
+    git(root, 'checkout', '-q', 'add-mult');
+    git(root, 'merge', '-q', '--no-edit', 'main');
+    fs.mkdirSync(path.join(root, 'openspec/changes/archive'), { recursive: true });
+    git(root, 'mv', 'openspec/changes/add-mult', 'openspec/changes/archive/2026-12-09-add-mult');
+    commit(root, { 'openspec/specs/calc/spec.md': 's\n' }, 'add-mult : archive OpenSpec');
+    const r = reviewDelta(root, 'add-mult');
+    assert.equal(r.mode, 'delta');
+    assert.deepEqual(r.commits, [{ sha: fix, subject: 'add-mult : correctif CI', files: ['src/mult.js'] }]);
+    assert.match(formatReviewDelta(r), new RegExp(`Diff à relire : git show ${fix.slice(0, 7)} -- \\. ':\\(exclude\\)openspec'`));
+  });
+
+  test('sans relecture consignée, ou commit relu hors de la branche : revue complète', () => {
+    let { root } = shipped();
+    writeFiles(root, { 'openspec/changes/add-mult/.openspec.yaml': 'x-track: M\n' });
+    let r = reviewDelta(root, 'add-mult');
+    assert.deepEqual([r.mode, r.reason], ['complet', 'aucune relecture du run consignée (x-review-head absent)']);
+    assert.match(formatReviewDelta(r), /Diff à relire : git diff main\.\.\.HEAD|Revue de PR : complet/);
+    ({ root } = shipped());
+    writeFiles(root, { 'openspec/changes/add-mult/.openspec.yaml': `x-review-head: ${'0'.repeat(40)}\n` });
+    assert.match(reviewDelta(root, 'add-mult').reason, /introuvable/);
+    assert.match(reviewDelta(root, 'inconnu').reason, /change introuvable/);
+    assert.equal(main(['review-delta', 'add-mult', '--json'], root), 0);
   });
 });
