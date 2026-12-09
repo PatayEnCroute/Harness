@@ -23,5 +23,6 @@ processus() {
   [ -n "$meta" ] || fail ".openspec.yaml de add-mult introuvable dans l'archive"
   rounds="$(sed -n 's/^x-review-rounds:[[:space:]]*//p' "$meta" | tr -d "\"' \r")"
   [ "${rounds:-0}" -ge 2 ] 2>/dev/null || fail "boucle de correction non tracée : x-review-rounds = ${rounds:-absent}"
+  measures_from_journal "$meta" 2
   node .harness/hx.mjs check
 }

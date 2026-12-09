@@ -409,6 +409,26 @@ describe('evals : résultat et processus notés séparément', { skip: !BASH && 
     assert.match(process_.stderr, /tâches non cochées/);
   });
 
+  test('fix-loop : les mesures archivées doivent être celles du journal de revue', () => {
+    const { root } = demo();
+    const dir = path.join(root, 'openspec/changes/archive/2026-12-09-add-mult');
+    fs.mkdirSync(dir, { recursive: true });
+    const journal = [{ round: 1, head: 'a'.repeat(40) }, { round: 1, severity: 'mineur', where: 'src/mult.js:2', what: 'x', outcome: 'appliqué' }, { round: 2, head: 'b'.repeat(40) }]
+      .map((l) => JSON.stringify(l)).join('\n');
+    const yaml = (rounds) => `x-review-confirmed: 0\nx-review-discarded: 0\nx-review-unreviewed: 0\nx-review-minors: 0\nx-review-deferred: 0\nx-review-rounds: ${rounds}\nx-review-head: ${'b'.repeat(40)}\n`;
+    fs.writeFileSync(path.join(dir, 'review.jsonl'), journal);
+    fs.writeFileSync(path.join(dir, '.openspec.yaml'), yaml(2));
+    const meta = 'openspec/changes/archive/2026-12-09-add-mult/.openspec.yaml';
+    let r = grade(root, `measures_from_journal ${meta} 2`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(grade(root, `measures_from_journal ${meta} 3`).stderr, /journal de revue : journal de 2 tour\(s\), 3 attendus/);
+    fs.writeFileSync(path.join(dir, '.openspec.yaml'), yaml(2).replace('x-review-minors: 0', 'x-review-minors: 1'));
+    r = grade(root, `measures_from_journal ${meta} 2`);
+    assert.match(r.stderr, /mesures différentes du journal : x-review-minors = 1 au lieu de 0/);
+    fs.rmSync(path.join(dir, 'review.jsonl'));
+    assert.match(grade(root, `measures_from_journal ${meta} 2`).stderr, /review\.jsonl absent/);
+  });
+
   test('implement-m5 : la solution de référence réussit le résultat ; chaque défaut de la spec est détecté', () => {
     const { root } = demo();
     const ref = [

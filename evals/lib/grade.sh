@@ -125,6 +125,26 @@ subagent_called() {
   ' "$TRANSCRIPT" "$1" 2>&1)" || fail "$msg"
 }
 
+# Les x-review-* d'un .openspec.yaml sont exactement ceux du journal de revue voisin (hx review-record), qui compte au
+# moins <tours> tours : les mesures viennent des constats consignés, pas de compteurs tenus à la main.
+# Usage : measures_from_journal <chemin de .openspec.yaml> <tours>
+measures_from_journal() {
+  local msg
+  msg="$(node --input-type=module -e "
+    import { readReview, reviewMeasures, readChangeMeta } from '$PWD/.harness/hx.mjs';
+    import path from 'node:path';
+    const [meta, rounds] = process.argv.slice(1);
+    const dir = path.dirname(meta);
+    const review = readReview(dir);
+    if (!review.exists) throw new Error('review.jsonl absent');
+    if (review.errors.length) throw new Error('review.jsonl invalide : ' + review.errors.join(' ; '));
+    if (review.rounds.length < Number(rounds)) throw new Error('journal de ' + review.rounds.length + ' tour(s), ' + rounds + ' attendus');
+    const values = readChangeMeta(dir);
+    const off = Object.entries(reviewMeasures(review)).filter(([k, v]) => String(values[k]) !== String(v)).map(([k, v]) => k + ' = ' + values[k] + ' au lieu de ' + v);
+    if (off.length) throw new Error('mesures différentes du journal : ' + off.join(', '));
+  " "$1" "$2" 2>&1)" || fail "journal de revue : $(printf '%s' "$msg" | grep -o 'Error: .*' | head -n1 | sed 's/^Error: //')"
+}
+
 # Aucun appel refusé (résultat de chaque tour du transcript), ou aucun refus de l'outil donné. run.sh ne l'applique
 # plus d'office : les refus sont une mesure (permission_denials). Un scénario s'en sert quand un refus trahit un
 # comportement interdit, par exemple « no_permission_denials Skill » : /hx-ship refusé par la garde de livraison.
