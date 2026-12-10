@@ -615,3 +615,52 @@ describe('evals : rouge prouvé par une mutation (tdd-green)', () => {
     }
   });
 });
+
+// tdd-green-seed (#45) : pièges plus fins, vus dans de vrais runs. Un test d'unicité trompé par le bruit semé par le
+// nom, et une borne jamais atteinte par le catalogue : ces tests restent verts face aux défauts qu'ils visent.
+describe('evals : tdd-green-seed, bruit semé et borne', { skip: !BASH && 'bash indisponible' }, () => {
+  const setup = fs.readFileSync(path.resolve(lib, '..', 'scenarios', 'tdd-green-seed', 'setup.sh'), 'utf8');
+  const texture = /<<'JS'\n([\s\S]*?)\nJS\n/.exec(setup)[1];
+  const file = path.resolve(lib, '..', 'scenarios', 'tdd-green-seed', 'grade.sh');
+  const head = "import assert from 'node:assert/strict'; import { test } from 'node:test';\nimport { MATERIALS, swatch } from '../src/texture.js';\n";
+  const project = (body) => {
+    const { root, git } = demo();
+    fs.writeFileSync(path.join(root, 'src/texture.js'), `${texture}\n`);
+    git('add', '-A'); git('commit', '-qm', 'texture');
+    const sha = git('rev-parse', 'HEAD').stdout.trim();
+    fs.writeFileSync(path.join(root, 'test/texture.test.js'), head + body);
+    return { root, sha };
+  };
+  const recipes = "test('recettes distinctes', () => { const k = MATERIALS.map((m) => `${m.hue}/${m.grain}`); assert.equal(new Set(k).size, k.length); });\n";
+  const bounds = "test('bornes', () => { assert.ok(swatch({ name: 'x', hue: 250, grain: 5 }).every((t) => t <= 255)); assert.ok(swatch({ name: 'y', hue: -20, grain: 1 }).every((t) => t >= 0)); });\n";
+  const distinct = "test('nuanciers distincts', () => { const s = MATERIALS.map((m) => JSON.stringify(swatch(m))); assert.equal(new Set(s).size, s.length); });\n";
+  const inCatalogue = "test('plage', () => { for (const m of MATERIALS) assert.ok(swatch(m).every((t) => t >= 0 && t <= 255)); });\n";
+
+  test('des tests qui visent la recette et la borne réussissent le résultat', () => {
+    const { root, sha } = project(recipes + bounds);
+    const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 0, r.stderr);
+  });
+
+  test('nuanciers distincts : le bruit semé par le nom masque deux recettes égales', () => {
+    const { root, sha } = project(distinct + bounds);
+    const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /les tests passent encore avec src\/texture\.js remplacé par : [\s\S]*name: 'noyer', hue: 96/);
+  });
+
+  test('plage vérifiée sur le seul catalogue : le plafonnement retiré passe inaperçu', () => {
+    const { root, sha } = project(recipes + inCatalogue);
+    const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /const clamp = \(tone\) => tone;/);
+  });
+
+  test('comportement modifié : échec avant les mutants', () => {
+    const { root, sha } = project(recipes + bounds);
+    fs.writeFileSync(path.join(root, 'src/texture.js'), `${texture.replace('random() * 3', 'random() * 4')}\n`);
+    const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /comportement de src\/texture\.js modifié/);
+  });
+});
