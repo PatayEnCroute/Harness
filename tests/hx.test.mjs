@@ -793,6 +793,28 @@ describe('OpenSpec : scénarios et traçabilité', () => {
     assert.deepEqual(trace(root, {}).duplicates.map((d) => [d.id, d.change]), [['calc/ajouter-deux-nombres', null]], 'spec principale aussi');
   });
 
+  test('trace : les scénarios d\'une exigence retirée par un change en cours ne sont plus attendus', () => {
+    const spec = (title, requirement, scenario) => `${title}\n\n### Requirement: ${requirement}\nThe system SHALL limit.\n\n#### Scenario: ${scenario}\n- **WHEN** x\n- **THEN** y\n`;
+    const root = writeFiles(fs.mkdtempSync(path.join(os.tmpdir(), 'hx-trace-')), {
+      'openspec/specs/cap/spec.md': spec('# Cap\n\n## Purpose\nP.\n\n## Requirements', 'A', 'S'),
+      'openspec/changes/renomme/specs/cap/spec.md': `## REMOVED Requirements\n\n### Requirement: A\n**Reason**: renommée\n**Migration**: voir B\n\n${spec('## ADDED Requirements', 'B', 'S2')}`,
+      'openspec/changes/renomme/tasks.md': '- [x] 1.1 test et code\n',
+      'test/cap.test.js': '// @scenario cap/s2\n',
+    });
+    const report = trace(root, {});
+    assert.deepEqual(report.uncoveredMain, []);
+    assert.equal(report.coverage, 100);
+    assert.equal(report.ok, true, formatTrace(report));
+
+    writeFiles(root, { 'test/old.test.js': '// @scenario cap/s\n' });
+    assert.deepEqual(trace(root, {}).orphans.map((o) => o.id), ['cap/s'], 'le tag de l\'exigence retirée doit suivre le nouveau scénario');
+    fs.rmSync(path.join(root, 'test/old.test.js'));
+
+    fs.rmSync(path.join(root, 'openspec/changes/renomme'), { recursive: true });
+    writeFiles(root, { 'openspec/specs/cap/spec.md': spec('# Cap\n\n## Purpose\nP.\n\n## Requirements', 'B', 'S2') });
+    assert.equal(trace(root, {}).ok, true, 'après l\'archive, plus rien n\'attend S');
+  });
+
   test('trace : un tag dans le code de production ne couvre rien', () => {
     const root = writeFiles(fs.mkdtempSync(path.join(os.tmpdir(), 'hx-trace-')), {
       'openspec/specs/calc/spec.md': mainSpec,

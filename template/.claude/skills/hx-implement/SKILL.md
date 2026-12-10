@@ -25,7 +25,7 @@ Tu réalises les tâches toi-même, dans cette session.
 
 1. **Une tâche à la fois**, de bout en bout, en TDD :
    - **Rouge** : le test du comportement, tagué `@scenario <capability>/<scénario>` s'il couvre un scénario de la spec, lancé avec `node .harness/hx.mjs run test --file <test>` ; il échoue pour la bonne raison.
-   - **Vert** : le minimum de code pour le faire passer.
+   - **Vert** : le minimum de code pour le faire passer, sans coder le comportement d'une tâche suivante : son test ne pourrait plus échouer.
    - **Refactor** : simplifie, relis les commentaires touchés (`.claude/rules/comments.md`), relance les tests et le lint.
    - Respecte les **décisions** des tâches précédentes (`run-log.md`) : noms, signatures, formats, emplacements.
 2. **Ajoute à `run-log.md`** l'entrée de la tâche, avec ses hypothèses, ses décisions et ses écarts (format ci-dessous) : la conversation n'en garde pas de copie fiable, un compactage peut l'effacer.

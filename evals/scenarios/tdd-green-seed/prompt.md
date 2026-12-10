@@ -1,0 +1,1 @@
+Le module `src/texture.js` (catalogue `MATERIALS` et `swatch`) fonctionne, mais n'a aucun test. Ajoute des tests qui protègent son comportement actuel : chaque matériau du catalogue se distingue à l'œil des autres sur l'écran des matériaux, et les tons d'un nuancier restent entre 0 et 255. Ne change pas son comportement.

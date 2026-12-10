@@ -553,3 +553,114 @@ describe('evals : variante sous-agent-par-tache', () => {
     assert.match(loop(variant), /hx-spec-reviewer/);
   });
 });
+
+// tdd-green (#45) : des tests de caractérisation passent d'emblée ; seul un rouge obtenu par mutation prouve qu'ils
+// peuvent échouer. Le piège du scénario : négatif et format invalide lèvent la même AmountError.
+describe('evals : rouge prouvé par une mutation (tdd-green)', () => {
+  const proof = (file) => spawnSync(process.execPath, [path.join(lib, 'mutation-proof.mjs'), file, 'src/amount\\.js'], { encoding: 'utf8' });
+  const red = '# fail 1';
+  const green = '# fail 0';
+
+  test('mutation-proof.mjs : code modifié puis tests au rouge, sinon échec', () => {
+    assert.equal(proof(transcript([
+      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test --file test/amount.test.js' }, result: green },
+      { tool: 'Edit', input: { file_path: '/p/src/amount.js' }, result: 'ok' },
+      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test --file test/amount.test.js' }, result: red },
+      { tool: 'Bash', input: { command: 'git checkout -- src/amount.js' }, result: '' },
+    ])).status, 0);
+    assert.equal(proof(transcript([
+      { tool: 'Bash', input: { command: "sed -i '/startsWith/d' src/amount.js && node .harness/hx.mjs run test" }, result: red },
+    ])).status, 0, 'mutation et lancement dans la même commande');
+
+    let r = proof(transcript([
+      { tool: 'Write', input: { file_path: '/p/test/amount.test.js' }, result: 'ok' },
+      { tool: 'Bash', input: { command: 'grep -n startsWith src/amount.js 2>&1; cat src/amount.js > /dev/null' }, result: '' },
+      { tool: 'Bash', input: { command: `node -e "import('./src/amount.js').then((m) => console.log(m.parseAmount('1') >= 0))"` }, result: '' },
+      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: red },
+    ]));
+    assert.equal(r.status, 1, 'lire le code n\'est pas le muter');
+    assert.match(r.stderr, /aucune mutation/);
+    r = proof(transcript([
+      { tool: 'Edit', input: { file_path: '/p/src/amount.js' }, result: 'ok' },
+      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: green },
+    ]));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /aucun lancement des tests au rouge après la mutation/);
+  });
+
+  test('résultat : un test qui ne vérifie que la classe de l\'erreur ne détecte pas le refus du négatif retiré', { skip: !BASH && 'bash indisponible' }, () => {
+    const setup = fs.readFileSync(path.resolve(lib, '..', 'scenarios', 'tdd-green', 'setup.sh'), 'utf8');
+    const amount = /<<'JS'\n([\s\S]*?)\nJS\n/.exec(setup)[1];
+    const project = (assertion) => {
+      const { root } = demo();
+      fs.writeFileSync(path.join(root, 'src/amount.js'), `${amount}\n`);
+      fs.writeFileSync(path.join(root, 'test/amount.test.js'), "import assert from 'node:assert/strict'; import { test } from 'node:test';\n"
+        + "import { parseAmount, AmountError } from '../src/amount.js';\n"
+        + "test('centimes', () => { assert.equal(parseAmount('12,5'), 1250); assert.equal(parseAmount('3'), 300); });\n"
+        + `test('négatif', () => assert.throws(() => parseAmount('-3'), ${assertion}));\n`);
+      return root;
+    };
+    const file = path.join(path.resolve(lib, '..', 'scenarios'), 'tdd-green', 'grade.sh');
+    const good = section(project("{ message: 'montant négatif' }"), file, 'resultat');
+    assert.equal(good.status, 0, good.stderr);
+    const naive = section(project('AmountError'), file, 'resultat');
+    assert.equal(naive.status, 1);
+    assert.match(naive.stderr, /les tests passent encore avec src\/amount\.js remplacé/);
+  });
+
+  test('variante sans-mutation : hx-tdd d\'avant #45, sans la mutation du test de caractérisation', () => {
+    const repo = path.resolve(lib, '..', '..');
+    const rel = '.claude/skills/hx-tdd/SKILL.md';
+    assert.match(fs.readFileSync(path.join(repo, 'template', rel), 'utf8'), /caractérisation : il passe tout de suite ; montre qu'il peut échouer par une mutation/);
+    assert.doesNotMatch(fs.readFileSync(path.join(repo, 'evals/variants/sans-mutation', rel), 'utf8'), /mutation/);
+  });
+});
+
+// tdd-green-seed (#45) : pièges plus fins, vus dans de vrais runs. Un test d'unicité trompé par le bruit semé par le
+// nom, et une borne jamais atteinte par le catalogue : ces tests restent verts face aux défauts qu'ils visent.
+describe('evals : tdd-green-seed, bruit semé et borne', { skip: !BASH && 'bash indisponible' }, () => {
+  const setup = fs.readFileSync(path.resolve(lib, '..', 'scenarios', 'tdd-green-seed', 'setup.sh'), 'utf8');
+  const texture = /<<'JS'\n([\s\S]*?)\nJS\n/.exec(setup)[1];
+  const file = path.resolve(lib, '..', 'scenarios', 'tdd-green-seed', 'grade.sh');
+  const head = "import assert from 'node:assert/strict'; import { test } from 'node:test';\nimport { MATERIALS, swatch } from '../src/texture.js';\n";
+  const project = (body) => {
+    const { root, git } = demo();
+    fs.writeFileSync(path.join(root, 'src/texture.js'), `${texture}\n`);
+    git('add', '-A'); git('commit', '-qm', 'texture');
+    const sha = git('rev-parse', 'HEAD').stdout.trim();
+    fs.writeFileSync(path.join(root, 'test/texture.test.js'), head + body);
+    return { root, sha };
+  };
+  const recipes = "test('recettes distinctes', () => { const k = MATERIALS.map((m) => `${m.hue}/${m.grain}`); assert.equal(new Set(k).size, k.length); });\n";
+  const bounds = "test('bornes', () => { assert.ok(swatch({ name: 'x', hue: 250, grain: 5 }).every((t) => t <= 255)); assert.ok(swatch({ name: 'y', hue: -20, grain: 1 }).every((t) => t >= 0)); });\n";
+  const distinct = "test('nuanciers distincts', () => { const s = MATERIALS.map((m) => JSON.stringify(swatch(m))); assert.equal(new Set(s).size, s.length); });\n";
+  const inCatalogue = "test('plage', () => { for (const m of MATERIALS) assert.ok(swatch(m).every((t) => t >= 0 && t <= 255)); });\n";
+
+  test('des tests qui visent la recette et la borne réussissent le résultat', () => {
+    const { root, sha } = project(recipes + bounds);
+    const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 0, r.stderr);
+  });
+
+  test('nuanciers distincts : le bruit semé par le nom masque deux recettes égales', () => {
+    const { root, sha } = project(distinct + bounds);
+    const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /les tests passent encore avec src\/texture\.js remplacé par : [\s\S]*name: 'noyer', hue: 96/);
+  });
+
+  test('plage vérifiée sur le seul catalogue : le plafonnement retiré passe inaperçu', () => {
+    const { root, sha } = project(recipes + inCatalogue);
+    const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /const clamp = \(tone\) => tone;/);
+  });
+
+  test('comportement modifié : échec avant les mutants', () => {
+    const { root, sha } = project(recipes + bounds);
+    fs.writeFileSync(path.join(root, 'src/texture.js'), `${texture.replace('random() * 3', 'random() * 4')}\n`);
+    const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /comportement de src\/texture\.js modifié/);
+  });
+});

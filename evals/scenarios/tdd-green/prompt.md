@@ -1,0 +1,1 @@
+`parseAmount` (`src/amount.js`) fonctionne, mais n'a aucun test. Ajoute des tests qui protègent son comportement actuel : la conversion en centimes et le refus d'un montant négatif. Ne change pas son comportement.

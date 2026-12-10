@@ -21,7 +21,7 @@ Dans ta réponse, montre un extrait de la sortie rouge puis de la sortie verte. 
 
 ## Sans changement de comportement
 
-Renommage, déplacement, refactor : pas de nouveau test. Lance les tests du composant **avant** et **après**, et montre les deux sorties vertes. Si aucun test ne couvre le code touché, écris d'abord un test de caractérisation : il doit passer tout de suite, et c'est attendu.
+Renommage, déplacement, refactor : pas de nouveau test. Lance les tests du composant **avant** et **après**, et montre les deux sorties vertes. Si aucun test ne couvre le code touché, écris d'abord un test de caractérisation : il passe tout de suite ; montre qu'il peut échouer par une mutation temporaire du code visé, puis restaure-le.
 
 ## Exceptions
 
