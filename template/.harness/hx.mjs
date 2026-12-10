@@ -651,18 +651,34 @@ export function taskProgress(dir) {
   return { done, total: done + (tasks.match(/^\s*-\s*\[ \]/gm) ?? []).length };
 }
 
-// Scénarios attendus : tous ceux des specs principales, et les ADDED / MODIFIED des changes en cours.
+// Exigences retirées par un delta : titres « ### Requirement: » de sa section REMOVED (un bloc REMOVED n'a pas de scénario).
+export function removedRequirements(markdown) {
+  const out = [];
+  let removed = false;
+  for (const line of markdown.split(/\r?\n/)) {
+    if (/^##\s/.test(line)) removed = /^##\s+REMOVED\s+Requirements\b/i.test(line);
+    const req = removed && /^###\s+Requirement:\s*(.+?)\s*$/.exec(line);
+    if (req) out.push(req[1]);
+  }
+  return out;
+}
+
+// Scénarios attendus : ceux des specs principales, sauf les exigences qu'un change en cours retire,
+// et les ADDED / MODIFIED des changes en cours.
 // complete : toutes les tâches du change sont cochées ; avant, un scénario sans test n'est qu'un avertissement.
 // empty : specs où aucun scénario n'a été lu alors qu'il en faut (format inattendu) ; sans cela, 0 scénario vaudrait 100 %.
 export function collectScenarios(root) {
   const id = (capability, scenario) => `${capability}/${slugify(scenario)}`;
   const empty = [];
+  const active = listChanges(root);
+  const removed = new Set(active.flatMap((change) => specFiles(path.join(change.dir, 'specs'))
+    .flatMap(({ file, capability }) => removedRequirements(readText(file)).map((r) => `${capability}\0${r}`))));
   const main = specFiles(path.join(root, 'openspec', 'specs')).flatMap(({ file, capability }) => {
     const found = parseScenarios(readText(file)).map((s) => ({ ...s, capability, id: id(capability, s.scenario) }));
     if (!found.length) empty.push(toPosix(path.relative(root, file)));
-    return found;
+    return found.filter((s) => !removed.has(`${capability}\0${s.requirement}`));
   });
-  const changes = listChanges(root).flatMap((change) => {
+  const changes = active.flatMap((change) => {
     const { done, total } = taskProgress(change.dir);
     const complete = total > 0 && done === total;
     return specFiles(path.join(change.dir, 'specs')).flatMap(({ file, capability }) => {
