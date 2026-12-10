@@ -25,6 +25,7 @@ rules:
   tasks:
     - "Une tâche = un comportement livré en TDD (test rouge puis code, dans la même tâche) ; jamais de tâche « écrire le test » séparée de son implémentation. Seule exception : un change de base (hx-discover), qui ne code rien, a une tâche par scénario « relier ou écrire le test de caractérisation »."
     - "Tâches de 2 à 5 minutes, chacune avec son critère de vérification : le test qui passe."
+    - "Aucune tâche ne livre le comportement d'une tâche suivante : le test de celle-ci passerait d'emblée, sans rien prouver."
     - "Pas de tâche de vérification finale : hx-verify lance `node .harness/hx.mjs check` après la dernière tâche."
 
 operations:
