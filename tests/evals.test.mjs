@@ -608,12 +608,11 @@ describe('evals : rouge prouvé par une mutation (tdd-green)', () => {
     assert.match(naive.stderr, /les tests passent encore avec src\/amount\.js remplacé/);
   });
 
-  test('variante sans-mutation : hx-tdd et testing.md d\'avant #45, sans « Test vert d\'emblée »', () => {
+  test('variante sans-mutation : hx-tdd d\'avant #45, sans la mutation du test de caractérisation', () => {
     const repo = path.resolve(lib, '..', '..');
-    for (const rel of ['.claude/skills/hx-tdd/SKILL.md', '.claude/rules/testing.md']) {
-      assert.match(fs.readFileSync(path.join(repo, 'template', rel), 'utf8'), /Test vert d'emblée/, rel);
-      assert.doesNotMatch(fs.readFileSync(path.join(repo, 'evals/variants/sans-mutation', rel), 'utf8'), /mutation|Test vert d'emblée/, rel);
-    }
+    const rel = '.claude/skills/hx-tdd/SKILL.md';
+    assert.match(fs.readFileSync(path.join(repo, 'template', rel), 'utf8'), /caractérisation : il passe tout de suite ; montre qu'il peut échouer par une mutation/);
+    assert.doesNotMatch(fs.readFileSync(path.join(repo, 'evals/variants/sans-mutation', rel), 'utf8'), /mutation/);
   });
 });
 
