@@ -2,7 +2,7 @@
 // modifié, puis un lancement des tests échoue. Que le code soit restauré ensuite se vérifie sur le projet (git diff).
 // Usage : node mutation-proof.mjs <transcript.jsonl> <regex du code>
 // Écritures comptées : outils Write, Edit, MultiEdit, et commandes Bash qui citent le code et écrivent
-// (redirection hors 2>&1 et >/dev/null, tee, cp, mv, sed -i, perl -i, writeFileSync, git checkout ou restore, git stash).
+// (redirection ou tee vers le code ; cp, mv, sed -i, perl -i, writeFileSync, git checkout, restore ou stash qui le citent).
 import fs from 'node:fs';
 
 const [file, codeArg] = process.argv.slice(2);
@@ -12,9 +12,11 @@ if (!file || !codeArg) {
 }
 const code = new RegExp(codeArg);
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit']);
-// Redirections qui n'écrivent aucun fichier (2>&1, >/dev/null) : ignorées.
-const HARMLESS = /\d*>&\d|\d*>\s*\/dev\/null/g;
-const SHELL_WRITE = />|\btee\b|\b(cp|mv)\b|\b(sed|perl)\s+-i|writeFileSync|\bgit\s+(checkout|restore|stash)\b/;
+// Redirection ou tee vers un fichier (pas « => », « >= » ni « 2>&1 ») ; les autres écritures citent le code quelque part.
+const REDIRECT = /(?:^|[^<>&0-9=-])>{1,2}\s*([^\s;&|<>]+)|\btee\s+(?:-a\s+)?([^\s;&|<>]+)/g;
+const OTHER_WRITE = /\b(cp|mv)\b|\b(sed|perl)\s+-i|writeFileSync|\bgit\s+(checkout|restore|stash)\b/;
+const writesCode = (command) => [...command.matchAll(REDIRECT)].some((m) => code.test(m[1] ?? m[2]))
+  || (code.test(command) && OTHER_WRITE.test(command));
 const TEST_RUN = /\bhx(?:\.mjs)?\s+(?:run\s+test|check)\b|\bnpm\s+(?:run\s+)?test\b|\bnode\s+--test\b|\bnpx\s+(?:vitest|jest)\b|\bpytest\b/;
 const FAILED_OUTPUT = /^not ok \d+|# fail [1-9]/m;
 const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).map((c) => c?.text ?? '').join('\n'));
@@ -38,7 +40,7 @@ for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     if (WRITE_TOOLS.has(block.name) && code.test(String(input.file_path ?? ''))) events.push({ kind: 'code' });
     if (block.name !== 'Bash') continue;
     const command = String(input.command ?? '');
-    if (code.test(command) && SHELL_WRITE.test(command.replace(HARMLESS, ''))) events.push({ kind: 'code' });
+    if (writesCode(command)) events.push({ kind: 'code' });
     if (TEST_RUN.test(command)) {
       const run = { kind: 'run', red: null };
       runs.set(block.id, run);

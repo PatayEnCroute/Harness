@@ -575,6 +575,7 @@ describe('evals : rouge prouvé par une mutation (tdd-green)', () => {
     let r = proof(transcript([
       { tool: 'Write', input: { file_path: '/p/test/amount.test.js' }, result: 'ok' },
       { tool: 'Bash', input: { command: 'grep -n startsWith src/amount.js 2>&1; cat src/amount.js > /dev/null' }, result: '' },
+      { tool: 'Bash', input: { command: `node -e "import('./src/amount.js').then((m) => console.log(m.parseAmount('1') >= 0))"` }, result: '' },
       { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: red },
     ]));
     assert.equal(r.status, 1, 'lire le code n\'est pas le muter');
