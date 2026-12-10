@@ -35,7 +35,7 @@ flowchart LR
 | Composant | Faiblesse compensée | Mesure | On retire si… |
 |---|---|---|---|
 | `hx-triage` | Sur-processer les petits changements, sous-spécifier les gros | evals `tdd-s`, `gate-stops` (résultat), et coût | résultat égal sans lui, à coût égal ou moindre |
-| `hx-tdd` | Code avant le test, ou tests qui ne peuvent pas échouer | eval `tdd-s --without hx-tdd` : mutant détecté (résultat) | résultat égal sans lui |
+| `hx-tdd` | Code avant le test, ou tests qui ne peuvent pas échouer | eval `tdd-s --without hx-tdd` : mutant détecté (résultat) ; eval `tdd-green --variant sans-mutation` : test vert d'emblée qui détecte le mutant (résultat) | résultat égal sans lui |
 | `hx-implement` (boucle unique depuis le 09/12/2026) | Run sans rendre la main, sortie de la spec, reprise après compactage | evals `implement-m`, `implement-m5`, `resume-run` (résultat) et coût ; `--variant sous-agent-par-tache` pour comparer à l'ancienne boucle | résultat égal sans lui |
 | `hx-verify` + hook `Stop` | « Terminé » déclaré sans preuve | `hx check` vert en fin d'evals | plus aucun échec de `check` sans lui |
 | Hook `PostToolUse` | Erreurs de lint accumulées jusqu'à la fin | échecs `lint` en fin de tâche | le lint final passe toujours sans lui |

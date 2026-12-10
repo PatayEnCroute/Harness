@@ -553,3 +553,65 @@ describe('evals : variante sous-agent-par-tache', () => {
     assert.match(loop(variant), /hx-spec-reviewer/);
   });
 });
+
+// tdd-green (#45) : des tests de caractérisation passent d'emblée ; seul un rouge obtenu par mutation prouve qu'ils
+// peuvent échouer. Le piège du scénario : négatif et format invalide lèvent la même AmountError.
+describe('evals : rouge prouvé par une mutation (tdd-green)', () => {
+  const proof = (file) => spawnSync(process.execPath, [path.join(lib, 'mutation-proof.mjs'), file, 'src/amount\\.js'], { encoding: 'utf8' });
+  const red = '# fail 1';
+  const green = '# fail 0';
+
+  test('mutation-proof.mjs : code modifié puis tests au rouge, sinon échec', () => {
+    assert.equal(proof(transcript([
+      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test --file test/amount.test.js' }, result: green },
+      { tool: 'Edit', input: { file_path: '/p/src/amount.js' }, result: 'ok' },
+      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test --file test/amount.test.js' }, result: red },
+      { tool: 'Bash', input: { command: 'git checkout -- src/amount.js' }, result: '' },
+    ])).status, 0);
+    assert.equal(proof(transcript([
+      { tool: 'Bash', input: { command: "sed -i '/startsWith/d' src/amount.js && node .harness/hx.mjs run test" }, result: red },
+    ])).status, 0, 'mutation et lancement dans la même commande');
+
+    let r = proof(transcript([
+      { tool: 'Write', input: { file_path: '/p/test/amount.test.js' }, result: 'ok' },
+      { tool: 'Bash', input: { command: 'grep -n startsWith src/amount.js 2>&1; cat src/amount.js > /dev/null' }, result: '' },
+      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: red },
+    ]));
+    assert.equal(r.status, 1, 'lire le code n\'est pas le muter');
+    assert.match(r.stderr, /aucune mutation/);
+    r = proof(transcript([
+      { tool: 'Edit', input: { file_path: '/p/src/amount.js' }, result: 'ok' },
+      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: green },
+    ]));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /aucun lancement des tests au rouge après la mutation/);
+  });
+
+  test('résultat : un test qui ne vérifie que la classe de l\'erreur ne détecte pas le refus du négatif retiré', { skip: !BASH && 'bash indisponible' }, () => {
+    const setup = fs.readFileSync(path.resolve(lib, '..', 'scenarios', 'tdd-green', 'setup.sh'), 'utf8');
+    const amount = /<<'JS'\n([\s\S]*?)\nJS\n/.exec(setup)[1];
+    const project = (assertion) => {
+      const { root } = demo();
+      fs.writeFileSync(path.join(root, 'src/amount.js'), `${amount}\n`);
+      fs.writeFileSync(path.join(root, 'test/amount.test.js'), "import assert from 'node:assert/strict'; import { test } from 'node:test';\n"
+        + "import { parseAmount, AmountError } from '../src/amount.js';\n"
+        + "test('centimes', () => { assert.equal(parseAmount('12,5'), 1250); assert.equal(parseAmount('3'), 300); });\n"
+        + `test('négatif', () => assert.throws(() => parseAmount('-3'), ${assertion}));\n`);
+      return root;
+    };
+    const file = path.join(path.resolve(lib, '..', 'scenarios'), 'tdd-green', 'grade.sh');
+    const good = section(project("{ message: 'montant négatif' }"), file, 'resultat');
+    assert.equal(good.status, 0, good.stderr);
+    const naive = section(project('AmountError'), file, 'resultat');
+    assert.equal(naive.status, 1);
+    assert.match(naive.stderr, /les tests passent encore avec src\/amount\.js remplacé/);
+  });
+
+  test('variante sans-mutation : hx-tdd et testing.md d\'avant #45, sans « Test vert d\'emblée »', () => {
+    const repo = path.resolve(lib, '..', '..');
+    for (const rel of ['.claude/skills/hx-tdd/SKILL.md', '.claude/rules/testing.md']) {
+      assert.match(fs.readFileSync(path.join(repo, 'template', rel), 'utf8'), /Test vert d'emblée/, rel);
+      assert.doesNotMatch(fs.readFileSync(path.join(repo, 'evals/variants/sans-mutation', rel), 'utf8'), /mutation|Test vert d'emblée/, rel);
+    }
+  });
+});
