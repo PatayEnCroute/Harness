@@ -1,4 +1,4 @@
-# Template Harness : couche de harness Claude Code + OpenSpec, agnostique de la stack, portée sur Codex, OpenCode, Antigravity et DeepSeek Harness.
+# Template Harness : couche de harness Claude Code + OpenSpec, agnostique de la stack, portée sur Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe.
 # Usage : npx github:PatayEnCroute/Harness   (ou uvx copier copy --trust gh:PatayEnCroute/Harness .   puis /hx-setup dans Claude Code).
 
 _min_copier_version: "9.19.1"
@@ -65,6 +65,7 @@ tools:
     OpenCode: opencode
     Antigravity: antigravity
     DeepSeek Harness: dsh
+    Mistral Vibe: vibe
   default: []
 
 # Calculée, jamais posée : une question verrait sa réponse figée dans .copier-answers.yml,

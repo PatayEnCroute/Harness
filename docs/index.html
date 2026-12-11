@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Harness — Claude Code × OpenSpec, et quatre autres harness</title>
-<meta name="description" content="Harness : un template de harness engineering pour Claude Code, autour d'OpenSpec. Skills, agents, rules, hooks et contrôles CI, quelle que soit la stack. Compatible Codex, OpenCode, Antigravity et DeepSeek Harness.">
+<meta name="description" content="Harness : un template de harness engineering pour Claude Code, autour d'OpenSpec. Skills, agents, rules, hooks et contrôles CI, quelle que soit la stack. Compatible Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 10 88 30 50 50 12 30Z' fill='%23FBE6D9' stroke='%232E2C27' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M12 30 50 50 50 92 12 72Z' fill='%23F6CDB4' stroke='%232E2C27' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M88 30 50 50 50 92 88 72Z' fill='%23E9B497' stroke='%232E2C27' stroke-width='5' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -67,9 +67,10 @@ section > .wrap > header p{color:var(--ink-2);margin:0}
 
 /* cartes */
 .grid{display:grid;gap:20px}
-.g4{grid-template-columns:repeat(4,1fr)} .g3{grid-template-columns:repeat(3,1fr)} .g2{grid-template-columns:repeat(2,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)} .g5{grid-template-columns:repeat(5,1fr)} .g3{grid-template-columns:repeat(3,1fr)} .g2{grid-template-columns:repeat(2,1fr)}
+@media (max-width:1100px){.g5{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:960px){.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:1fr}}
-@media (max-width:560px){.g4,.g2{grid-template-columns:1fr}}
+@media (max-width:560px){.g4,.g5,.g2{grid-template-columns:1fr}}
 .card{background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:26px;box-shadow:0 1px 0 rgba(46,44,39,.04),0 8px 24px -18px rgba(46,44,39,.25)}
 .card h3{margin:12px 0 8px}
 .card p{color:var(--ink-2);font-size:15.5px;margin:0}
@@ -254,7 +255,7 @@ footer ul{display:flex;flex-wrap:wrap;gap:8px 22px;list-style:none;margin:0;padd
     <div>
       <p class="eyebrow">Claude Code × OpenSpec</p>
       <h1>Harness<span class="hand">un échafaudage pour coder avec un agent</span></h1>
-      <p class="lede">Un template qui pose, dans chaque projet, la même charpente autour de Claude Code : <b>skills</b>, <b>agents</b>, <b>rules</b>, <b>hooks</b> et <b>contrôles CI</b>. Quelle que soit la stack. La même charpente est générée pour Codex, OpenCode, Antigravity et DeepSeek Harness.</p>
+      <p class="lede">Un template qui pose, dans chaque projet, la même charpente autour de Claude Code : <b>skills</b>, <b>agents</b>, <b>rules</b>, <b>hooks</b> et <b>contrôles CI</b>. Quelle que soit la stack. La même charpente est générée pour Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe.</p>
       <div class="cmd"><span>npx github:PatayEnCroute/Harness</span><button type="button" data-copy="npx github:PatayEnCroute/Harness">Copier</button></div>
       <div class="cta"><a href="#workflow">Voir le workflow ↓</a><a href="https://github.com/PatayEnCroute/Harness/blob/main/docs/PLAN.md">Plan directeur ↗</a><a href="https://github.com/PatayEnCroute/Harness/blob/main/INSTALL.md">INSTALL.md ↗</a></div>
     </div>
@@ -570,7 +571,7 @@ footer ul{display:flex;flex-wrap:wrap;gap:8px 22px;list-style:none;margin:0;padd
 <li><details id="t-hx-openspec"><summary><code>hx openspec</code><span>OpenSpec épinglé</span></summary><dl><dt>Fait</dt><dd>Appelle la version épinglée d’OpenSpec.</dd><dt>Quand</dt><dd>Pour que le poste et la CI utilisent la même version.</dd></dl></details></li>
 <li><details id="t-hx-confidence"><summary><code>hx confidence</code><span>livrer seul ?</span></summary><dl><dt>Fait</dt><dd>Calcule l’indice de confiance d’un run terminé, sur les fichiers du change et sur git, jamais sur l’avis de l’agent qui a codé. Donne aussi le plafond atteignable et la suite : livrer, corriger, rendre la main.</dd><dt>Quand</dt><dd>En fin de run, si la livraison automatique est activée (<code>ship.auto</code>). Sortie 0 : le run lance <code>/hx-ship</code> seul.</dd></dl></details></li>
 <li><details id="t-hx-ship-gate"><summary><code>hx ship-gate</code><span>garde de livraison</span></summary><dl><dt>Fait</dt><dd>Refuse la livraison sans ta décision (clic « livrer » ou « livre &lt;change&gt; ») ni indice de confiance suffisant. <code>hx openspec archive</code> applique la même garde.</dd><dt>Quand</dt><dd>Première étape de <code>/hx-ship</code>, dans tout harness : la garde ne dépend d’aucun hook.</dd></dl></details></li>
-<li><details id="t-hx-adapters"><summary><code>hx adapters</code><span>autres harness</span></summary><dl><dt>Fait</dt><dd>Génère les fichiers de Codex, OpenCode, Antigravity et DeepSeek Harness depuis <code>CLAUDE.md</code> et <code>.claude/</code>. <code>--check</code> signale un fichier périmé.</dd><dt>Quand</dt><dd>À l’installation, à chaque <code>copier update</code>, et après un changement de <code>.claude/</code> ou de la carte du projet.</dd></dl></details></li></ul></div>
+<li><details id="t-hx-adapters"><summary><code>hx adapters</code><span>autres harness</span></summary><dl><dt>Fait</dt><dd>Génère les fichiers de Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe depuis <code>CLAUDE.md</code> et <code>.claude/</code>. <code>--check</code> signale un fichier périmé.</dd><dt>Quand</dt><dd>À l’installation, à chaque <code>copier update</code>, et après un changement de <code>.claude/</code> ou de la carte du projet.</dd></dl></details></li></ul></div>
       <div class="card tv tint" id="b-rules" style="--c:var(--sage)"><div class="head"><svg class="ico" viewBox="0 0 100 100" width="44" height="44" aria-hidden="true"><use href="#s-rule" color="#CFE0C6"/></svg><h3>Rules</h3><span class="count">4</span></div><p>Ciblées par chemin, pour garder le contexte léger. Plus les rules <code>stack-*</code> du projet.</p><ul class="branch"><li><details id="t-rules-openspec"><summary><code>openspec</code><span>écrire une spec</span></summary><dl><dt>Cadre</dt><dd>Format des exigences et des scénarios, traçabilité, clés <code>x-track</code> et <code>x-validated</code>.</dd><dt>Chargée sur</dt><dd><code>openspec/**</code></dd></dl></details></li>
 <li><details id="t-rules-testing"><summary><code>testing</code><span>écrire un test</span></summary><dl><dt>Cadre</dt><dd>Test d’abord, un comportement par test, tag <code>@scenario</code>, doublures aux frontières seulement, déterministe.</dd><dt>Chargée sur</dt><dd>Les fichiers de test.</dd></dl></details></li>
 <li><details id="t-rules-architecture"><summary><code>architecture</code><span>feature-first</span></summary><dl><dt>Cadre</dt><dd>Respecte le niveau d’architecture du projet (<code>config.json</code>). Une couche seulement pour un besoin nommé.</dd><dt>Chargée sur</dt><dd>Les fichiers source.</dd></dl></details></li>
@@ -586,14 +587,15 @@ footer ul{display:flex;flex-wrap:wrap;gap:8px 22px;list-style:none;margin:0;padd
 <section id="harness">
   <div class="wrap">
     <header>
-      <div><p class="eyebrow">05 — Autres harness</p><h2>Une source, cinq harness</h2></div>
-      <p>Claude Code reste la source. Les fichiers de Codex, OpenCode, Antigravity et DeepSeek Harness en sont générés par <code>hx adapters</code>, jamais édités. Tous appellent les mêmes contrôles.</p>
+      <div><p class="eyebrow">05 — Autres harness</p><h2>Une source, six harness</h2></div>
+      <p>Claude Code reste la source. Les fichiers de Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe en sont générés par <code>hx adapters</code>, jamais édités. Tous appellent les mêmes contrôles.</p>
     </header>
-    <div class="grid g4">
+    <div class="grid g5">
       <div class="card tint" style="--c:var(--sky)"><svg class="ico" viewBox="0 0 100 100" width="52" height="52" aria-hidden="true"><use href="#s-cyl" color="#C8DAEC"/></svg><h3>OpenCode · 98 %</h3><p>Lit <code>.claude/skills/</code>. Un plugin relie ses événements aux hooks du harness.</p></div>
       <div class="card tint" style="--c:var(--peach)"><svg class="ico" viewBox="0 0 100 100" width="52" height="52" aria-hidden="true"><use href="#s-cube" color="#F6CDB4"/></svg><h3>Codex · 90 %</h3><p>Hooks, règles de commandes et sous-agents générés dans <code>.codex/</code>. À approuver une fois.</p></div>
       <div class="card tint" style="--c:var(--lav)"><svg class="ico" viewBox="0 0 100 100" width="52" height="52" aria-hidden="true"><use href="#s-sph" color="#DCD3EE"/></svg><h3>Antigravity · 88 %</h3><p>Rules, sous-agents et hooks natifs dans <code>.agents/</code>.</p></div>
       <div class="card tint" style="--c:var(--butter)"><svg class="ico" viewBox="0 0 100 100" width="52" height="52" aria-hidden="true"><use href="#s-pyr" color="#F4E4A6"/></svg><h3>DeepSeek Harness · 74 %</h3><p>Préversion : hooks par un pont expérimental, pas de sous-agents en fichiers.</p></div>
+      <div class="card tint" style="--c:var(--sage)"><svg class="ico" viewBox="0 0 100 100" width="52" height="52" aria-hidden="true"><use href="#s-sph" color="#CFE0C6"/></svg><h3>Mistral Vibe · 98 %</h3><p>Skills, sous-agents, hooks et permissions natifs dans <code>.vibe/</code> et <code>.vibe/skills/</code>. À trust-er une fois.</p></div>
     </div>
     <p style="margin-top:28px;max-width:60em">Le pourcentage est la <b>parité</b> avec Claude Code : 21 capacités notées natif, équivalent, dégradé ou absent. La CI prouve chaque niveau et refuse un harness sous 66 %.</p>
     <div class="cta"><a href="https://github.com/PatayEnCroute/Harness/blob/main/docs/parite.md">Tableau de parité ↗</a><a href="https://github.com/PatayEnCroute/Harness/actions/workflows/ci.yml">La CI ↗</a><a href="https://github.com/PatayEnCroute/Harness/blob/main/docs/adr/005-autres-harness-generes.md">La décision (ADR-005) ↗</a></div>

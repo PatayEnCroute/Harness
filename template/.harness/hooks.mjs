@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Hooks du harness, câblés dans .claude/settings.json. Les autres harness (Codex, OpenCode, Antigravity, DeepSeek
-// Harness) appellent le même fichier avec « --tool <harness> » : leur protocole est traduit par adapters.mjs.
+// Harness, Mistral Vibe) appellent le même fichier avec « --tool <harness> » : leur protocole est traduit par adapters.mjs.
 // Fichier géré par le template Harness : les améliorations se font dans Harness, puis `copier update`.
 // Un hook ne doit jamais casser une session : une erreur inattendue est signalée puis ignorée.
 
@@ -74,11 +74,12 @@ const EXECUTION_FILES = [
   '.claude/settings.json', '.claude/settings.local.json',
   '.codex/hooks.json', '.codex/config.toml', '.codex/rules/harness.rules', '.agents/hooks.json',
   '.opencode/opencode.json', '.opencode/plugins/hx-harness.js', '.dsh/hooks.json', '.dsh/harness.patch.yml',
+  '.vibe/hooks.toml', '.vibe/config.toml',
 ];
 const EXECUTION_NOTE = 'Ce fichier décide des commandes exécutées sans confirmation (contrat hx, hooks, permissions ou version d\'OpenSpec). L\'utilisateur verra ce chemin signalé en fin de tour.';
 const PROTECTED = [
   { test: (rel) => rel.startsWith(SPECS), note: 'Les specs principales (openspec/specs/) ne changent que pendant /opsx:sync ou /opsx:archive.' },
-  { test: (rel) => EXECUTION_FILES.includes(rel), note: EXECUTION_NOTE },
+  { test: (rel) => EXECUTION_FILES.includes(rel) || rel.startsWith('.vibe/agents/'), note: EXECUTION_NOTE },
 ];
 const protectionOf = (rel) => PROTECTED.find((p) => p.test(CASE_INSENSITIVE_FS ? rel.toLowerCase() : rel));
 
@@ -481,7 +482,7 @@ export function runForeignHook(tool, event, raw, projectDir, adapters) {
         continue;
       }
       const rel = call.tool_name === 'Edit' ? relative(root, call.tool_input.file_path) : null;
-      if (rel !== null && source.deny.some((d) => d.toLowerCase() === rel.toLowerCase())) {
+      if (rel !== null && source.deny.some((d) => adapters.globToRegExp(CASE_INSENSITIVE_FS ? d.toLowerCase() : d).test(CASE_INSENSITIVE_FS ? rel.toLowerCase() : rel))) {
         add('block', `${rel} : ${MANAGED_NOTE}`);
         continue;
       }
@@ -499,8 +500,21 @@ export function runForeignHook(tool, event, raw, projectDir, adapters) {
       }
       add('context', decision.additionalContext);
     }
+    // Vibe ne rend pas de contexte à l'agent en pre_tool : reporté au post_tool de l'appel (additional_context).
+    if (tool === 'vibe' && result.context) {
+      const prev = readState(root, base)?.pendingContext ?? [];
+      patchState({ pendingContext: [...prev, result.context] });
+      result.context = null;
+    }
   }
   if (event === 'post-tool-use') {
+    if (tool === 'vibe') {
+      const pending = readState(root, base)?.pendingContext ?? [];
+      if (pending.length) {
+        add('context', pending.join('\n\n'));
+        patchState({ pendingContext: [] });
+      }
+    }
     for (const call of calls) {
       const r = run(call);
       if (r.code === FEEDBACK) add('block', r.err);

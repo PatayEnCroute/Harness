@@ -22,22 +22,23 @@ cd "$work/demo"
 git init -q
 commit "fixture"
 
-"${copier[@]}" copy --trust --defaults --vcs-ref v1 --data 'tools=[codex,opencode,antigravity,dsh]' "$work/tmpl" .
+"${copier[@]}" copy --trust --defaults --vcs-ref v1 --data 'tools=[codex,opencode,antigravity,dsh,vibe]' "$work/tmpl" .
 hx detect --write
 commit "harness"
 
 for file in AGENTS.md .codex/hooks.json .codex/config.toml .agents/skills/hx-setup/agents/openai.yaml .codex/agents/hx-explorer.toml .codex/rules/harness.rules \
   .opencode/opencode.json .opencode/plugins/hx-harness.js .opencode/agents/hx-explorer.md \
   .agents/hooks.json .agents/agents/hx-explorer.md .agents/rules/testing.md .agents/skills/hx-triage/SKILL.md \
-  .dsh/hooks.json .dsh/harness.patch.yml; do
+  .dsh/hooks.json .dsh/harness.patch.yml \
+  .vibe/hooks.toml .vibe/config.toml .vibe/agents/hx-explorer.toml .vibe/skills/hx-triage/SKILL.md; do
   [ -f "$file" ] || fail "$file absent"
 done
 # OpenSpec installe ses propres skills dans le dossier de chaque harness.
-for dir in .claude/skills .agents/skills .opencode/skills .dsh/skills; do
+for dir in .claude/skills .agents/skills .opencode/skills .dsh/skills .vibe/skills; do
   [ -f "$dir/openspec-propose/SKILL.md" ] || fail "skills OpenSpec absents de $dir"
 done
 hx adapters --check
-hx doctor --no-run | grep -q "✓ Autres harness : Codex, OpenCode, Antigravity, DeepSeek Harness" || fail "doctor ne voit pas les autres harness"
+hx doctor --no-run | grep -q "✓ Autres harness : Codex, OpenCode, Antigravity, DeepSeek Harness, Mistral Vibe" || fail "doctor ne voit pas les autres harness"
 
 # Validation par de vrais outils, pas seulement par nos tests : parseurs TOML et YAML, schéma officiel d'OpenCode,
 # et la CLI Codex pour les règles de commandes (execpolicy : aucune clé d'API requise).
@@ -71,6 +72,17 @@ echo "$out" | grep -q 'hx-implement' || fail "dsh : openspec-apply-change non re
 out="$(echo "{\"session_id\":\"e2e\",\"tool\":\"edit\",\"args\":{\"filePath\":\"openspec/specs/calc/spec.md\"}}" | node .harness/hooks.mjs pre-tool-use --tool opencode)"
 echo "$out" | grep -q '/opsx:sync' || fail "OpenCode : pas de rappel sur une spec principale ($out)"
 
+# Vibe : pre_tool refuse l'édition d'un fichier géré, post_tool rend le rappel sur une spec principale.
+# Chemins relatifs au cwd de la session (les chemins absolus MSYS /c/... ne sont pas lus par Node natif Windows).
+out="$(echo '{"hook_event_name":"pre_tool","session_id":"e2e-vibe","cwd":".","tool_name":"file_system.edit","tool_input":{"file_path":".harness/hx.mjs"}}' | node .harness/hooks.mjs pre-tool-use --tool vibe)"
+echo "$out" | grep -q '"decision":"deny"' || fail "Vibe : édition de hx.mjs non refusée ($out)"
+out="$(echo '{"hook_event_name":"pre_tool","session_id":"e2e-vibe","cwd":".","tool_name":"file_system.edit","tool_input":{"file_path":"openspec/specs/calc/spec.md"}}' | node .harness/hooks.mjs pre-tool-use --tool vibe)"
+out="$(echo '{"hook_event_name":"post_tool","session_id":"e2e-vibe","cwd":".","tool_name":"file_system.edit","tool_input":{"file_path":"openspec/specs/calc/spec.md"}}' | node .harness/hooks.mjs post-tool-use --tool vibe)"
+echo "$out" | grep -q '/opsx:sync' || fail "Vibe : pas de rappel sur une spec principale au post_tool ($out)"
+out="$(echo '{"hook_event_name":"pre_agent","session_id":"e2e-vibe","cwd":".","prompt":"ok, livre add-mult"}' | node .harness/hooks.mjs user-prompt-submit --tool vibe)"
+out="$(echo '{"hook_event_name":"pre_tool","session_id":"e2e-vibe","cwd":".","tool_name":"skill","tool_input":{"name":"hx-ship"}}' | node .harness/hooks.mjs pre-tool-use --tool vibe)"
+echo "$out" | grep -qv '"decision":"deny"' || fail "Vibe : « livre add-mult » n'autorise pas /hx-ship ($out)"
+
 # Dérive : la carte du projet change, hx check le refuse, hx adapters répare.
 printf '\n## Conventions\n\nPas de point-virgule.\n' >> .harness/project.md
 if hx adapters --check >/dev/null; then fail "dérive non détectée"; fi
@@ -82,7 +94,7 @@ commit "carte du projet"
 
 # copier update avec un harness en moins : ses fichiers partent, les autres restent à jour.
 "${copier[@]}" update --trust --defaults --vcs-ref v1 --data 'tools=[codex]'
-[ ! -e .opencode/plugins ] && [ ! -e .dsh/hooks.json ] && [ ! -e .agents/hooks.json ] || fail "fichiers d'un harness retiré encore présents"
+[ ! -e .opencode/plugins ] && [ ! -e .dsh/hooks.json ] && [ ! -e .agents/hooks.json ] && [ ! -e .vibe/hooks.toml ] || fail "fichiers d'un harness retiré encore présents"
 [ -f .codex/hooks.json ] && [ -f .agents/skills/hx-triage/SKILL.md ] || fail "fichiers de Codex perdus"
 hx adapters --check
 echo "e2e adapters : OK"
