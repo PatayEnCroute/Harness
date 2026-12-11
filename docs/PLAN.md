@@ -3,7 +3,7 @@
 Le **pourquoi** et le **comment** du template. Pour l'installer et s'en servir, voir le [`README`](../README.md).
 
 > **Statut** : phases 0 à 6 publiées, éprouvées sur un vrai projet ; phase 7 sur `main`, non publiée ; phase 8 (mesurer avant d'ajouter) et phase 9 (autres harness) faites, non publiées (§7). Version courante : le dernier tag ; historique : [`CHANGELOG.md`](../CHANGELOG.md).
-> **Cadre** : Claude Code en source ; Codex, OpenCode, Antigravity et DeepSeek Harness générés · projets solo · GitHub Actions · agnostique de la stack · OpenSpec 1.14.x
+> **Cadre** : Claude Code en source ; Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe générés · projets solo · GitHub Actions · agnostique de la stack · OpenSpec 1.14.x
 > **Sources** : [état de l'art d'octobre 2026](research/etat-de-l-art-2026-10.md), [état de l'industrie de novembre 2026](research/harness-industrie-2026-11.md), [ingénierie de contexte](research/ingenierie-de-contexte-2026-11.md)
 
 ---
@@ -16,7 +16,7 @@ Le **pourquoi** et le **comment** du template. Pour l'installer et s'en servir, 
 | **Agnostique** | Le générique ignore la stack. Le spécifique tient dans quelques fichiers isolés, remplis par `/hx-setup`. |
 | **Moteur** | [Copier](https://copier.readthedocs.io) : installation **et mise à jour** par fusion à 3 voies. |
 | **Règle d'or** | Tout contrôle existe en CI ; les hooks locaux ne font qu'accélérer le retour. |
-| **Une source, cinq harness** | Claude Code est la source ; les fichiers des autres harness en sont générés, et leur parité est mesurée en CI (§4.4). |
+| **Une source, six harness** | Claude Code est la source ; les fichiers des autres harness en sont générés, et leur parité est mesurée en CI (§4.4). |
 | **Anti-lourdeur** | Pistes S / M / L : un petit correctif n'a pas besoin de spec. |
 
 ```mermaid
@@ -104,7 +104,7 @@ Les critères de piste vivent dans `hx-triage` seul. Sur un projet existant sans
 | Fichiers | `CLAUDE.md`, `.claude/` (skills, agents, rules, settings), `.harness/hx.mjs`, `hooks.mjs`, `adapters.mjs`, `config.schema.json`, `versions.json`, `openspec/config.yaml`, `hx-check.yml` | `.harness/config.json`, `project.md`, `ci/setup/action.yml`, `.claude/rules/stack-*.md`, `dependabot.yml`, `CODEOWNERS`, config `arch` et lint des commentaires |
 | Conflits à la mise à jour | fusion à 3 voies | **aucun** : absents du template ou `_skip_if_exists` |
 
-**Troisième catégorie : le généré.** `AGENTS.md`, `.codex/`, `.agents/`, `.opencode/` et `.dsh/` ne viennent ni du template ni de `/hx-setup` : `hx adapters` les tire du générique et du spécifique du projet (§4.4). Ils sont commités, jamais édités ; `.harness/adapters.json` en tient la liste.
+**Troisième catégorie : le généré.** `AGENTS.md`, `.codex/`, `.agents/`, `.opencode/`, `.dsh/` et `.vibe/` ne viennent ni du template ni de `/hx-setup` : `hx adapters` les tire du générique et du spécifique du projet (§4.4). Ils sont commités, jamais édités ; `.harness/adapters.json` en tient la liste.
 
 ### 3.2 Le contrat de commandes
 
@@ -253,7 +253,7 @@ Dans un projet, ces contrôles tournent par le workflow [`hx-check`](../template
 
 ### 4.4 Autres harness
 
-Claude Code reste la source. `hx adapters` génère pour Codex, OpenCode, Antigravity et DeepSeek Harness ce que chacun sait lire ([ADR-005](adr/005-autres-harness-generes.md)).
+Claude Code reste la source. `hx adapters` génère pour Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe ce que chacun sait lire ([ADR-005](adr/005-autres-harness-generes.md)).
 
 ```mermaid
 flowchart LR
@@ -353,7 +353,7 @@ Un seul workflow, [`ci.yml`](../.github/workflows/ci.yml) ([exécutions](https:/
 | Contrat OpenSpec | Chaque hypothèse sur la version épinglée | `npm run test:contract` | `contrat OpenSpec (réseau)` | [`openspec-contract.test.mjs`](../tests/openspec-contract.test.mjs) |
 | E2E | 5 stacks · cycle OpenSpec complet (garde de livraison comprise) · `copier update` · lanceur `npx` | `npm run e2e` | `e2e (<stack>)`, `e2e (cycle OpenSpec)`, `e2e (copier update)`, `e2e (lanceur npx)` | [`e2e.sh`](../tests/e2e.sh), [`e2e-openspec.sh`](../tests/e2e-openspec.sh), [`e2e-update.sh`](../tests/e2e-update.sh), [`e2e-launcher.sh`](../tests/e2e-launcher.sh) |
 | Parité des harness | Tableau à jour, plancher de 66 % ; structure des fichiers générés ; mêmes décisions de hooks dans le protocole de chaque harness | `npm run parity` | `parité des harness` | [`parity.mjs`](../scripts/parity.mjs), [`parity.test.mjs`](../tests/parity.test.mjs), [`adapters.test.mjs`](../tests/adapters.test.mjs) |
-| E2E des harness | Installation avec les quatre harness, dérive, retrait ; fichiers validés par la CLI Codex, le schéma officiel d'OpenCode, les parseurs TOML et YAML | `tests/e2e-adapters.sh` | `parité des harness` | [`e2e-adapters.sh`](../tests/e2e-adapters.sh), [`validate-adapters.py`](../tests/validate-adapters.py) |
+| E2E des harness | Installation avec les cinq harness, dérive, retrait ; fichiers validés par la CLI Codex, le schéma officiel d'OpenCode, les parseurs TOML et YAML | `tests/e2e-adapters.sh` | `parité des harness` | [`e2e-adapters.sh`](../tests/e2e-adapters.sh), [`validate-adapters.py`](../tests/validate-adapters.py) |
 | Evals | Agents headless notés de façon déterministe ; A/B `--without <skill>` pour l'élagage | `npm run evals` | aucun : en local | [`evals/`](../evals/README.md) |
 
 **Limite assumée** : le plugin OpenCode, les hooks Antigravity et le pont DeepSeek ne tournent sur aucun binaire en CI ; ils sont rejoués dans leur protocole documenté. Les evals ne couvrent que Claude Code.
@@ -421,7 +421,7 @@ Les scripts `hx` sont en `.mjs` sans dépendance (OpenSpec impose déjà Node �
 | **P6 Runs sans interruption** ✅ | Porte de cadrage, `hx worktree`, rapport de fin de run | v0.5.0 |
 | **P7 Desktop et livraison** ✅ | Un change par session, choix cliquables, `/hx-update`, livraison automatique (`hx confidence`, boucle de correction, revue de PR) | non publiée |
 | **P8 Mesurer avant d'ajouter** ✅ | Voir ci-dessous | non publiée |
-| **P9 Autres harness** ✅ | Codex, OpenCode, Antigravity et DeepSeek Harness générés depuis la source Claude Code ; parité mesurée en CI ; garde de livraison dans `hx` ; `hx doctor` par harness (§4.4) | non publiée |
+| **P9 Autres harness** ✅ | Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe générés depuis la source Claude Code ; parité mesurée en CI ; garde de livraison dans `hx` ; `hx doctor` par harness (§4.4) | non publiée |
 
 **P8 : mesurer avant d'ajouter.** Le harness a grossi plus vite qu'il n'a été mesuré : aucun A/B `--without` n'a été mené ([`elagage.md`](elagage.md)). **Aucune nouvelle fonction avant la fin des étapes 1 et 2.** Dans l'ordre :
 
@@ -484,7 +484,7 @@ Les scripts `hx` sont en `.mjs` sans dépendance (OpenSpec impose déjà Node �
 
 | Question | Décision |
 |---|---|
-| Outil IA | **Claude Code** en source ; Codex, OpenCode, Antigravity et DeepSeek Harness générés ([ADR-005](adr/005-autres-harness-generes.md), [parité](parite.md)) |
+| Outil IA | **Claude Code** en source ; Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe générés ([ADR-005](adr/005-autres-harness-generes.md), [parité](parite.md)) |
 | Moteur de template | **Copier** ([ADR-001](adr/001-copier-moteur-de-template.md)) |
 | Usage | **Projets solo**, fichiers commités dans le projet |
 | Plugin utilisateur | **Non** : les skills dépendent des fichiers du projet ([ADR-003](adr/003-plugin-utilisateur-non-retenu.md)) |

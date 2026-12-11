@@ -104,11 +104,23 @@ const INPUT = {
     prompt: (text) => ({ prompt: text }),
     shell: (command) => ({ tool_name: 'bash', tool_input: { command } }),
   },
+  vibe: {
+    base: (id, root) => ({ hook_event_name: 'pre_tool', session_id: id, cwd: root }),
+    edit: (root, rel) => ({ tool_name: 'file_system.edit', tool_input: { file_path: path.join(root, rel) } }),
+    skill: (name) => ({ tool_name: 'skill', tool_input: { name } }),
+    answer: (label) => ({ tool_name: 'ask_user_question', tool_input: { questions: [SHIP_QUESTION] }, tool_output: { answers: { [SHIP_QUESTION.question]: label } } }),
+    prompt: (text) => ({ hook_event_name: 'pre_agent', prompt: text }),
+    shell: (command) => ({ tool_name: 'file_system.bash', tool_input: { command } }),
+  },
 };
 
 // Résultat lu dans le protocole du harness : bloqué, confirmation demandée à l'utilisateur, approuvé, contexte rendu à l'agent.
 function outcome(tool, event, r) {
   const data = r.stdout.startsWith('{') ? JSON.parse(r.stdout) : {};
+  if (tool === 'vibe') {
+    const blocked = data.decision === 'deny';
+    return { blocked, asked: false, approved: false, context: data.reason ?? data.hook_specific_output?.additional_context ?? data.system_message ?? '' };
+  }
   if (tool === 'opencode') return { blocked: Boolean(data.block), context: data.block ?? data.context ?? '' };
   if (tool === 'antigravity') {
     assert.equal(r.code, 0, 'Antigravity ignore un hook qui sort en erreur');
@@ -155,9 +167,9 @@ describe('parité : structure des fichiers générés', () => {
   const source = readSource(template);
   const files = generate(template, TOOL_IDS, source);
   const text = (rel) => String(files[rel] ?? '');
-  const skillsDir = { codex: '.agents/skills', antigravity: '.agents/skills', dsh: '.agents/skills' };
-  const agentFile = { codex: (n) => `.codex/agents/${n}.toml`, opencode: (n) => `.opencode/agents/${n}.md`, antigravity: (n) => `.agents/agents/${n}.md` };
-  const hookConfig = { codex: '.codex/hooks.json', opencode: '.opencode/plugins/hx-harness.js', antigravity: '.agents/hooks.json', dsh: '.dsh/hooks.json' };
+  const skillsDir = { codex: '.agents/skills', antigravity: '.agents/skills', dsh: '.agents/skills', vibe: '.vibe/skills' };
+  const agentFile = { codex: (n) => `.codex/agents/${n}.toml`, opencode: (n) => `.opencode/agents/${n}.md`, antigravity: (n) => `.agents/agents/${n}.md`, vibe: (n) => `.vibe/agents/${n}.toml` };
+  const hookConfig = { codex: '.codex/hooks.json', opencode: '.opencode/plugins/hx-harness.js', antigravity: '.agents/hooks.json', dsh: '.dsh/hooks.json', vibe: '.vibe/hooks.toml' };
 
   test('la source du template est complète', () => {
     assert.ok(source.skills.length >= 16 && source.agents.length >= 7 && source.rules.length >= 4);
@@ -202,13 +214,15 @@ describe('parité : structure des fichiers générés', () => {
         if (!agent.readOnly) continue;
         if (tool === 'opencode') assert.match(text(file), /^permission:\n {2}edit: deny$/m, file);
         if (tool === 'antigravity') assert.doesNotMatch(text(file), /write_to_file|replace_file_content/, file);
+        if (tool === 'vibe') assert.doesNotMatch(text(file), /"edit"|"write_file"/, file);
         if (tool === 'codex') assert.equal(level('agents-read-only', tool), 'dégradé', 'Codex ne restreint pas un agent');
       }
     });
 
     test(`${tool} : rules`, () => {
       for (const rule of source.rules) {
-        if (full('rules', tool)) {
+        if (full('rules', tool) && tool !== 'vibe') {
+          // Vibe n'a pas de rules avec globs : la règle passe par le hook d'édition, comme codex/opencode/dsh.
           const file = text(`.agents/rules/${rule.name}.md`);
           assert.match(file, /^---\ntrigger: glob\nglobs: "/);
           for (const glob of rule.paths) assert.ok(file.includes(glob), `${rule.name} · ${glob}`);
@@ -223,7 +237,7 @@ describe('parité : structure des fichiers générés', () => {
       const config = text(hookConfig[tool]);
       const wired = (event) => config.includes(`${event} --tool ${tool}`) || (tool === 'opencode' && config.includes(`'${event}'`));
       for (const event of ['session-start', 'user-prompt-submit', 'pre-tool-use', 'post-tool-use', 'stop']) assert.ok(wired(event), event);
-      if (tool !== 'opencode') JSON.parse(config);
+      if (!['opencode', 'vibe'].includes(tool)) JSON.parse(config); // opencode : JS, vibe : TOML (validé par tests/validate-adapters.py)
     });
 
     test(`${tool} : commandes autorisées sans confirmation`, () => {
@@ -239,6 +253,11 @@ describe('parité : structure des fichiers générés', () => {
         for (const file of source.deny) assert.equal(permission.edit[file], 'deny', file);
       } else if (tool === 'dsh') {
         assert.equal(level('permissions-allow', tool), 'absent');
+      } else if (tool === 'vibe') {
+        const cfg = text('.vibe/config.toml');
+        assert.match(cfg, /^\[tools\.bash\]$/m);
+        for (const rule of source.allow) assert.ok(cfg.includes(JSON.stringify(rule)), rule);
+        for (const file of source.deny) assert.ok(cfg.includes(JSON.stringify(file)), file);
       }
     });
   }
@@ -262,13 +281,16 @@ describe('parité : structure des fichiers générés', () => {
     assert.doesNotMatch(text(`.codex/agents/${light}.toml`), /^model = /m);
     assert.doesNotMatch(text(`.opencode/agents/${light}.md`), /^model: /m);
     assert.match(text(`.agents/agents/${light}.md`), /^model: flash$/m);
-    const configured = { ...source, model: (tool, alias) => ({ codex: { haiku: 'léger-1' }, opencode: { haiku: 'fournisseur/léger' }, antigravity: { haiku: 'flash_lite' } }[tool]?.[alias] ?? null) };
+    assert.doesNotMatch(text(`.vibe/agents/${light}.toml`), /^active_model = /m);
+    const configured = { ...source, model: (tool, alias) => ({ codex: { haiku: 'léger-1' }, opencode: { haiku: 'fournisseur/léger' }, antigravity: { haiku: 'flash_lite' }, vibe: { haiku: 'léger-vibe' } }[tool]?.[alias] ?? null) };
     const out = generate(template, TOOL_IDS, configured);
     assert.match(String(out[`.codex/agents/${light}.toml`]), /^model = "léger-1"$/m);
     assert.match(String(out[`.opencode/agents/${light}.md`]), /^model: fournisseur\/léger$/m);
     assert.match(String(out[`.agents/agents/${light}.md`]), /^model: flash_lite$/m);
+    assert.match(String(out[`.vibe/agents/${light}.toml`]), /^active_model = "léger-vibe"$/m);
     const other = source.agents.find((a) => !a.model).name;
     assert.doesNotMatch(String(out[`.codex/agents/${other}.toml`]), /^model = /m, 'les autres agents gardent le modèle de la session');
+    assert.doesNotMatch(String(out[`.vibe/agents/${other}.toml`]), /^active_model = /m, 'idem sous Vibe');
   });
 
   test('dsh : le patch monte le pont de hooks et écarte CLAUDE.md', () => {
@@ -293,6 +315,12 @@ describe('parité : mêmes décisions de hooks dans chaque harness', () => {
   for (const tool of HARNESSES) {
     const input = INPUT[tool];
 
+    // Vibe ne rend pas de contexte à l'agent en pre_tool : hooks.mjs le reporte au post_tool de l'appel.
+    const gesture = (root, id, event, g) => {
+      const r = run(tool, root, id, event, g);
+      return tool === 'vibe' && event === 'pre-tool-use' ? run(tool, root, id, 'post-tool-use', g) : r;
+    };
+
     test(`${tool} : au démarrage, le harness annonce ce qui attend`, () => {
       const { root } = project({ todo: true });
       const r = run(tool, root, session(), 'session-start', { source: 'startup' });
@@ -303,7 +331,7 @@ describe('parité : mêmes décisions de hooks dans chaque harness', () => {
     test(`${tool} : rappel sur une spec principale, silence sur le code`, () => {
       const { root } = project();
       const id = session();
-      const spec = run(tool, root, id, 'pre-tool-use', input.edit(root, 'openspec/specs/calc/spec.md'));
+      const spec = gesture(root, id, 'pre-tool-use', input.edit(root, 'openspec/specs/calc/spec.md'));
       assert.equal(spec.blocked, false);
       assert.match(spec.context, /\/opsx:sync/);
       const free = run(tool, root, id, 'pre-tool-use', input.edit(root, 'data/notes.txt'));
@@ -313,7 +341,7 @@ describe('parité : mêmes décisions de hooks dans chaque harness', () => {
     test(`${tool} : la rule d'un fichier arrive à sa première édition`, () => {
       const { root } = project();
       const id = session();
-      const first = run(tool, root, id, 'pre-tool-use', input.edit(root, 'src/a.test.js'));
+      const first = gesture(root, id, 'pre-tool-use', input.edit(root, 'src/a.test.js'));
       assert.equal(first.blocked, false);
       if (!adapters.RULES_BY_HOOK.has(tool)) {
         // Claude Code et Antigravity chargent la rule eux-mêmes, d'après son ciblage.
@@ -324,8 +352,8 @@ describe('parité : mêmes décisions de hooks dans chaque harness', () => {
       for (const rule of ['testing', 'architecture', 'comments']) assert.ok(first.context.includes(`.claude/rules/${rule}.md`), rule);
       assert.match(first.context, /Ne jamais affaiblir un test/);
       assert.doesNotMatch(first.context, /rules\/openspec\.md/, 'rule d\'un autre type de fichier');
-      assert.equal(run(tool, root, id, 'pre-tool-use', input.edit(root, 'src/b.test.js')).context, '', 'une fois par session');
-      assert.match(run(tool, root, session(), 'pre-tool-use', input.edit(root, 'openspec/changes/add-mult/tasks.md')).context, /rules\/openspec\.md/);
+      assert.equal(gesture(root, id, 'pre-tool-use', input.edit(root, 'src/b.test.js')).context, '', 'une fois par session');
+      assert.match(gesture(root, session(), 'pre-tool-use', input.edit(root, 'openspec/changes/add-mult/tasks.md')).context, /rules\/openspec\.md/);
     });
 
     test(`${tool} : les fichiers gérés par le template ne s'éditent pas`, () => {
@@ -355,12 +383,12 @@ describe('parité : mêmes décisions de hooks dans chaque harness', () => {
       const { root } = project();
       const id = session();
       run(tool, root, id, 'user-prompt-submit', input.prompt('ok, livre add-mult'));
-      const first = run(tool, root, id, 'pre-tool-use', input.skill('hx-ship'));
+      const first = gesture(root, id, 'pre-tool-use', input.skill('hx-ship'));
       assert.deepEqual([first.blocked, first.asked ?? false], [false, false]);
       assert.match(first.context, /Livraison décidée par l'utilisateur/);
       // Le même message relu (Antigravity appelle le hook avant chaque appel au modèle) ne redonne pas l'autorisation.
       run(tool, root, id, 'user-prompt-submit', input.prompt('ok, livre add-mult'));
-      const second = run(tool, root, id, 'pre-tool-use', input.skill('hx-ship'));
+      const second = gesture(root, id, 'pre-tool-use', input.skill('hx-ship'));
       if (tool === 'antigravity') assert.equal(second.asked, true, 'décision déjà consommée');
     });
 
