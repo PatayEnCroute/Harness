@@ -8,11 +8,16 @@ export function metrics(lines) {
   const events = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   // Un processus claude -p (un tour) commence par system/init. Il peut émettre plusieurs « result » (un par réveil, par
   // exemple à la fin d'un sous-agent en arrière-plan), chacun cumulé depuis le début du processus : seul le dernier de
-  // chaque processus compte, sinon coût et tokens sont multipliés.
+  // chaque processus compte, sinon coût et tokens sont multipliés. Un réveil réémet aussi system/init : le processus se
+  // reconnaît à messaging_socket_path (il contient son PID), et chaque init sans ce champ en ouvre un nouveau.
   const results = [];
   let last = null;
+  let proc;
   for (const e of events) {
-    if (e.type === 'system' && e.subtype === 'init') { if (last) results.push(last); last = null; }
+    if (e.type === 'system' && e.subtype === 'init') {
+      const key = e.messaging_socket_path ?? Symbol('processus');
+      if (key !== proc) { if (last) results.push(last); last = null; proc = key; }
+    }
     if (e.type === 'result') last = e;
   }
   if (last) results.push(last);
@@ -54,7 +59,8 @@ export function metrics(lines) {
   };
 
   return {
-    duration_s: results.length ? Math.round(sum(results.map((r) => r.duration_ms)) / 1000) : null,
+    // Durée : chaque réveil rapporte la sienne (non cumulée, contrairement au coût) : somme de tous les « result ».
+    duration_s: results.length ? Math.round(sum(events.filter((e) => e.type === 'result').map((r) => r.duration_ms)) / 1000) : null,
     cost_usd: results.length ? Number(sum(results.map((r) => r.total_cost_usd)).toFixed(4)) : null,
     permission_mode: init?.permissionMode ?? null,
     input_tokens: input,

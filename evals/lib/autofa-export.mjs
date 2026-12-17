@@ -36,13 +36,15 @@ export function scenarioPrompts(scenario, dir = scenariosDir) {
 // - assistant → étape « agent » (texte, réflexion, appels d'outils), regroupée par message : claude -p émet un
 //   événement par bloc de contenu ;
 // - tool_result → étape « tool », une par résultat, avec son erreur éventuelle (refus de permission compris) ;
-// - début d'un tour après le premier → étape « user » avec le prompt de relance (followup) ;
+// - début d'un tour après le premier (nouveau processus claude -p) → étape « user » avec le prompt de relance ;
+// - réveil dans le même processus (init réémis quand un sous-agent de fond rend) → étape « system » ;
 // - texte injecté par Claude Code (corps d'un skill, isSynthetic) → étape « system » marquée synthetic ;
 // - fin d'un tour → étape « system » qui dit comment il s'est arrêté (max_turns, erreur…).
 // Les événements d'un sous-agent gardent parent_tool_use_id : l'appel Agent qui les a lancés.
 export function toSteps(lines, prompts = []) {
   const steps = [];
   let turn = 0;
+  let proc;
   let current = null;
   let clock = null;
   // timestamp : l'heure de l'événement, sinon celle du précédent (system/init et result n'en portent pas).
@@ -53,8 +55,12 @@ export function toSteps(lines, prompts = []) {
     if (!e || typeof e !== 'object') continue;
     if (typeof e.timestamp === 'string') clock = e.timestamp;
     if (e.type === 'system' && e.subtype === 'init') {
-      turn += 1;
       current = null;
+      // Un réveil (sous-agent de fond qui rend) réémet init dans le même processus : ce n'est pas une relance.
+      const key = e.messaging_socket_path ?? Symbol('processus');
+      if (key === proc) { push({ source: 'system', message: '[réveil : une tâche de fond a rendu]' }); continue; }
+      proc = key;
+      turn += 1;
       if (turn > 1) push({ source: 'user', message: prompts[turn - 1] ?? `[relance ${turn}, prompt inconnu]` });
       continue;
     }

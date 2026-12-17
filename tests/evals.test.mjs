@@ -69,6 +69,16 @@ describe('evals : metrics.mjs', () => {
     assert.equal(m.result, 'r0.1');
   });
 
+  test('init réémis par un réveil dans le même processus : coût non additionné', () => {
+    const r = (cost) => JSON.stringify({ type: 'result', duration_ms: 1000, total_cost_usd: cost, result: `r${cost}` });
+    const init = (sock) => JSON.stringify({ type: 'system', subtype: 'init', messaging_socket_path: sock });
+    // Vu sur implement-m5 (17/12/2026) : 0,78 + 1,00 + 1,11 + 1,16 = 4,05 $ comptés pour 1,16 $ réels.
+    const m = metrics([init('/s/477.sock'), r(0.78), init('/s/477.sock'), r(1.0), init('/s/477.sock'), r(1.16), init('/s/512.sock'), r(0.2)]);
+    assert.equal(m.cost_usd, 1.36);
+    assert.equal(m.duration_s, 4); // durées par réveil, non cumulées : toutes additionnées
+    assert.equal(m.result, 'r0.2');
+  });
+
   test('sans modelUsage : repli sur usage de la boucle principale', () => {
     const m = metrics([JSON.stringify({ type: 'result', duration_ms: 0, total_cost_usd: 0, usage: usage(3, 4, 5, 6) })]);
     assert.equal(m.input_tokens, 12);
@@ -745,6 +755,12 @@ describe('evals : export AutoFA (autofa-export.mjs)', () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'eval_metadata.json'), 'utf8')), { model: 'claude/autre', benchmark: 'hx-evals' });
     assert.deepEqual(fs.readdirSync(dir).sort(), ['config.json', 'eval_metadata.json', 'sources.json', 'tdd-s__0']);
     assert.equal(taskId({ scenario: 's', variant: 'full' }), 's');
+  });
+
+  test('réveil dans le même processus : étape system, pas de relance', () => {
+    const init = (sock) => ev({ type: 'system', subtype: 'init', messaging_socket_path: sock });
+    const steps = toSteps([init('/s/1.sock'), ev({ type: 'result', subtype: 'success' }), init('/s/1.sock'), init('/s/2.sock')], ['p', 'relance']);
+    assert.deepEqual(steps.map((s) => [s.source, s.message.slice(0, 9)]), [['system', '[fin du t'], ['system', '[réveil :'], ['user', 'relance']]);
   });
 
   test('ATIF : le résultat d\'un outil rejoint l\'appel, sous-agent marqué, horodatage et tokens', () => {
