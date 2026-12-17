@@ -664,3 +664,87 @@ describe('evals : tdd-green-seed, bruit semé et borne', { skip: !BASH && 'bash 
     assert.match(r.stderr, /comportement de src\/texture\.js modifié/);
   });
 });
+
+import { convert, taskId, toSteps, write } from '../evals/lib/autofa-export.mjs';
+
+describe('evals : export AutoFA (autofa-export.mjs)', () => {
+  const ev = (o) => JSON.stringify(o);
+  // Deux tours, comme un scénario avec followup.md : claude -p émet un événement assistant par bloc de contenu.
+  const lines = [
+    ev({ type: 'system', subtype: 'init' }),
+    ev({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', model: 'claude-x', content: [{ type: 'thinking', thinking: 'je lis' }] } }),
+    ev({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'ls' } }] } }),
+    ev({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: [{ type: 'text', text: 'refusé' }] }] } }),
+    ev({ type: 'user', isSynthetic: true, message: { content: [{ type: 'text', text: '# hx-tdd' }] } }),
+    ev({ type: 'assistant', parent_tool_use_id: 'b', message: { id: 'm2', content: [{ type: 'text', text: 'sous-agent' }] } }),
+    ev({ type: 'stream_event', event: {} }),
+    ev({ type: 'result', subtype: 'success', num_turns: 2, permission_denials: [{ tool_use_id: 'a' }] }),
+    ev({ type: 'system', subtype: 'init' }),
+    ev({ type: 'assistant', message: { id: 'm3', content: [{ type: 'text', text: 'fini' }] } }),
+    ev({ type: 'result', subtype: 'error_max_turns', num_turns: 80 }),
+    'pas du json',
+  ];
+
+  test('transcript : agent regroupé par message, résultats d\'outils, texte injecté, relance, fin de tour', () => {
+    const steps = toSteps(lines, ['prompt', 'relance']);
+    assert.deepEqual(steps.map((s) => s.source), ['agent', 'tool', 'system', 'agent', 'system', 'user', 'agent', 'system']);
+    assert.equal(steps[0].reasoning_content, 'je lis');
+    assert.deepEqual(steps[0].tool_calls, [{ id: 'a', name: 'Bash', arguments: { command: 'ls' } }]);
+    assert.equal(steps[1].tool_call_id, 'a');
+    assert.equal(steps[1].is_error, true);
+    assert.equal(steps[1].observation, 'refusé');
+    assert.deepEqual([steps[2].synthetic, steps[2].message], [true, '# hx-tdd']);
+    assert.equal(steps[3].parent_tool_use_id, 'b');
+    assert.match(steps[4].message, /subtype=success .*permission_denials=1/);
+    assert.equal(steps[5].message, 'relance');
+    assert.match(steps[7].message, /fin du tour 2\] subtype=error_max_turns/);
+    assert.deepEqual(steps.map((s) => s.step_id), [1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  const record = (o) => ({
+    record: { scenario: 'tdd-s', variant: 'full', model: 'm', verdict: 'pass', pass: true, outcome_pass: true, process_pass: true, kept_dir: '/k', ...o },
+    source: 'r.jsonl',
+  });
+  const opts = (extra = {}) => ({ readTranscript: () => lines, prompts: () => ['prompt', 'relance'], ...extra });
+
+  test('label choisi, variantes séparées, run_idx unique par tâche, exécutions écartées comptées', () => {
+    const { byModel, skipped } = convert([
+      record({}),
+      record({ verdict: 'FAIL', pass: false, process_pass: false, reason: 'secret du correcteur' }),
+      record({ variant: 'without:hx-tdd' }),
+      record({ kept_dir: null }),
+      record({ verdict: 'ERREUR', outcome_pass: null }),
+    ], opts({ label: 'processus' }));
+    const { trajectories, sources } = byModel.get('m');
+    assert.deepEqual(trajectories.map((t) => [t.task_id, t.run_idx, t.is_correct]),
+      [['tdd-s', 0, true], ['tdd-s', 1, false], ['tdd-s[without:hx-tdd]', 0, true]]);
+    assert.equal(trajectories[0].question, 'prompt');
+    assert.equal(sources[1].kept_dir, '/k');
+    assert.deepEqual(skipped, { 'réussite sans dossier (relancer avec EVAL_KEEP=all)': 1, 'préparation en erreur': 1 });
+  });
+
+  test('le verdict et sa raison n\'entrent jamais dans la trace', () => {
+    const { byModel } = convert([record({ verdict: 'FAIL', outcome_pass: false, reason: 'secret du correcteur' })], opts());
+    const t = byModel.get('m').trajectories[0];
+    const trace = JSON.stringify({ agent: t.agent, steps: t.steps, question: t.question });
+    assert.doesNotMatch(trace, /secret du correcteur|FAIL/);
+  });
+
+  test('transcript disparu ou label inconnu', () => {
+    assert.deepEqual(convert([record({})], opts({ readTranscript: () => null })).skipped,
+      { 'transcript introuvable (dossier temporaire supprimé ?)': 1 });
+    assert.throws(() => convert([], opts({ label: 'pass' })), /label inconnu/);
+  });
+
+  test('un dossier par modèle, lisible par le chargeur générique d\'AutoFA', () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
+    const { byModel } = convert([record({}), record({ model: 'claude/autre', outcome_pass: false })], opts());
+    const written = write(out, byModel);
+    assert.deepEqual(written.map((w) => [path.basename(w.dir), w.total, w.failed]), [['m', 1, 0], ['claude_autre', 1, 1]]);
+    const dir = path.join(out, 'claude_autre');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'eval_metadata.json'), 'utf8')), { model: 'claude/autre', benchmark: 'hx-evals' });
+    // AutoFA préfère *parsed_trajectories*.jsonl dans un dossier : sources.json n'est pas pris pour une entrée.
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')), ['hx_parsed_trajectories.jsonl']);
+    assert.equal(taskId({ scenario: 's', variant: 'full' }), 's');
+  });
+});

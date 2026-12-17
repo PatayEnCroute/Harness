@@ -9,6 +9,8 @@
 # contre une exécution bloquée, jamais atteints (4 min au plus sur 258 exécutions au 08/12/2026, pour 20 min) : on ne
 # les dit pas à l'agent, qui n'en a pas dans Desktop. wall_s et stopped_by disent la durée réelle et le garde-fou atteint.
 # Coût : chaque exécution appelle réellement le modèle (claude -p).
+# EVAL_KEEP=all garde aussi le dossier des exécutions réussies (par défaut : échecs seulement), pour comparer réussites
+# et échecs, par exemple avec AutoFA (lib/autofa-export.mjs).
 # Deux verdicts par exécution (lib/grade.sh) : résultat (le travail rendu, ce que voit l'utilisateur) et processus (la
 # façon de faire du harness). « complet » = les deux. L'élagage décide sur le résultat et le coût (docs/elagage.md).
 set -euo pipefail
@@ -49,6 +51,8 @@ case "$effort" in ""|low|medium|high|xhigh|max) ;; *) echo "evals : EVAL_EFFORT 
 effort_args=()
 [ -z "$effort" ] || effort_args=(--effort "$effort")
 permission_mode=acceptEdits
+keep_all="${EVAL_KEEP:-}"
+case "$keep_all" in ""|all) ;; *) echo "evals : EVAL_KEEP attend all (ou rien)" >&2; exit 2 ;; esac
 variant="${without:+without:$without}"
 [ -z "$variant_dir" ] || variant="${variant:+$variant+}variant:$variant_dir"
 variant="${variant:-full}"
@@ -259,7 +263,8 @@ for scenario in "${scenarios[@]}"; do
     elif [ "$verdict" != pass ]; then reason="${outcome_reason:-$process_reason}"; fi
     keep="$work"
     if [ "$verdict" = pass ]; then
-      passed=$((passed + 1)); pass_by[$scenario]=$((pass_by[$scenario] + 1)); keep=""
+      passed=$((passed + 1)); pass_by[$scenario]=$((pass_by[$scenario] + 1))
+      [ "$keep_all" = all ] || keep=""
     fi
     [ "$outcome" != pass ] || outcome_by[$scenario]=$((outcome_by[$scenario] + 1))
     [ "$process" != pass ] || process_by[$scenario]=$((process_by[$scenario] + 1))
@@ -287,5 +292,6 @@ done
 printf '  %-14s résultat %s/%s · processus %s/%s · complet %s/%s\n' total "$outcome_total" "$total" "$process_total" "$total" "$passed" "$total"
 [ "$runs" -ge 10 ] || echo "⚠ n = $runs < 10 par scénario : impossible de distinguer 90 % de 70 % de réussite. Pour décider (élagage), --runs 10 au moins."
 echo "Résultats : ${results#"$repo"/} (à commiter pour l'historique) · début $started"
-if [ "$passed" -lt "$total" ]; then echo "Dossiers des échecs conservés sous $campaign"; else rmdir "$campaign" 2>/dev/null || true; fi
+if [ "$keep_all" = all ]; then echo "Dossiers de toutes les exécutions conservés sous $campaign (EVAL_KEEP=all ; export AutoFA : evals/lib/autofa-export.mjs)"
+elif [ "$passed" -lt "$total" ]; then echo "Dossiers des échecs conservés sous $campaign"; else rmdir "$campaign" 2>/dev/null || true; fi
 [ "$passed" -eq "$total" ]
