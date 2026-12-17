@@ -1,13 +1,11 @@
 // Export des exécutions d'evals vers AutoFA (github.com/NVIDIA/AutoFA), pour analyser leurs échecs.
-// Usage : node evals/lib/autofa-export.mjs --out <dossier> [--format harbor|jsonl] [--label resultat|processus|complet]
-//         [--grader-log] <résultats.jsonl>…
+// Usage : node evals/lib/autofa-export.mjs --out <dossier> [--label resultat|processus|complet] [--grader-log]
+//         <résultats.jsonl>…
 // Lit les lignes de evals/results/*.jsonl, suit kept_dir jusqu'au transcript stream-json de chaque exécution, et écrit
-// un dossier par modèle, que AutoFA lit comme une entrée locale, avec eval_metadata.json (modèle, benchmark) et
-// sources.json (d'où vient chaque trajectoire). Deux formats :
-// - harbor (défaut) : un job Harbor, trajectoires ATIF ; ouvre toutes les analyses d'AutoFA ;
-// - jsonl : hx_parsed_trajectories.jsonl (« parsed trajectory » générique) ; n'ouvre que la discovery, en interactif.
+// un job Harbor par modèle (trajectoires ATIF), que AutoFA lit comme une entrée locale et qui ouvre toutes ses analyses,
+// avec eval_metadata.json (modèle, benchmark) et sources.json (d'où vient chaque trajectoire).
 // Le verdict choisi (--label) devient le label de l'exécution ; il n'entre jamais dans la trace : ni raison d'échec,
-// ni journal de notation (sauf --grader-log, au format Harbor, rangé à part), pour que le juge et les détecteurs
+// ni journal de notation (sauf --grader-log, rangé à part), pour que le juge et les détecteurs
 // d'AutoFA ne lisent pas la réponse.
 // Les exécutions réussies ne sont gardées que si la campagne a tourné avec EVAL_KEEP=all (evals/README.md).
 import fs from 'node:fs';
@@ -147,13 +145,12 @@ export function convert(records, { label = 'resultat', readTranscript, readGrade
         name: 'claude-code', harness: 'PatayEnCroute/Harness', template_sha: record.sha ?? null, variant: record.variant ?? 'full',
         claude_version: record.claude_version ?? null, effort: record.effort ?? null, permission_mode: record.permission_mode ?? null,
       },
-      schema_version: 'hx-evals-1',
       steps: toSteps(lines, prompts(record.scenario)),
     };
     if (!byModel.has(model)) byModel.set(model, { trajectories: [], sources: [], runs: [] });
     const group = byModel.get(model);
     group.trajectories.push(trajectory);
-    // Ce qui ne va qu'au format Harbor, hors de la trace : l'exécution d'origine et le journal du correcteur.
+    // Ce qui ne va pas dans la trace : l'exécution d'origine et le journal du correcteur.
     group.runs.push({ record, graderLog: readGraderLog(record.kept_dir, label) });
     group.sources.push({
       task_id: task, run_idx: runIdx, results_file: source, date: record.date ?? null, run: record.run ?? null,
@@ -217,15 +214,10 @@ function readKeptGraderLog(dir, label) {
 const safeName = (s) => s.replace(/[^A-Za-z0-9._-]+/g, '_');
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
-// Format générique d'AutoFA : n'ouvre que la discovery, en interactif.
-function writeJsonl(dir, model, { trajectories }) {
-  fs.writeFileSync(path.join(dir, 'hx_parsed_trajectories.jsonl'), trajectories.map((t) => JSON.stringify(t)).join('\n') + '\n');
-}
-
 // Job Harbor : config.json (avec jobs_dir, ce qui le fait reconnaître), puis un dossier par essai : result.json
 // (tâche, récompense 1 ou 0) et agent/trajectory.json (ATIF). Avec --grader-log, verifier/test-stdout.txt reçoit le
 // journal du correcteur : AutoFA le range dans les preuves du correcteur, que lit la classification, mais ses
-// détecteurs Python peuvent lire tous les artefacts, d'où l'option. Ouvre preflight, classification, discovery, batch.
+// détecteurs Python peuvent lire tous les artefacts, d'où l'option.
 function writeHarbor(dir, model, { trajectories, runs }) {
   fs.writeFileSync(path.join(dir, 'config.json'), json({
     job_name: `hx-evals-${safeName(model)}`, jobs_dir: 'jobs', agents: [{ name: 'claude-code', model_name: model }],
@@ -253,16 +245,12 @@ function writeHarbor(dir, model, { trajectories, runs }) {
   });
 }
 
-export const FORMATS = { harbor: writeHarbor, jsonl: writeJsonl };
-
-export function write(out, byModel, format = 'harbor') {
-  const writer = FORMATS[format];
-  if (!writer) throw new Error(`format inconnu « ${format} » (harbor, jsonl)`);
+export function write(out, byModel) {
   const written = [];
   for (const [model, group] of byModel) {
     const dir = path.join(out, safeName(model));
     fs.mkdirSync(dir, { recursive: true });
-    writer(dir, model, group);
+    writeHarbor(dir, model, group);
     // Noms du modèle évalué et du benchmark : AutoFA ne prend pas le modèle d'un agent pour le modèle testé.
     fs.writeFileSync(path.join(dir, 'eval_metadata.json'), json({ model, benchmark: BENCHMARK }));
     fs.writeFileSync(path.join(dir, 'sources.json'), json(group.sources));
@@ -272,24 +260,21 @@ export function write(out, byModel, format = 'harbor') {
   return written;
 }
 
-const USAGE = 'Usage : node evals/lib/autofa-export.mjs --out <dossier> [--format harbor|jsonl] [--label resultat|processus|complet] [--grader-log] <résultats.jsonl>…';
+const USAGE = 'Usage : node evals/lib/autofa-export.mjs --out <dossier> [--label resultat|processus|complet] [--grader-log] <résultats.jsonl>…';
 
 function main(argv) {
   let out = '';
   let label = 'resultat';
-  let format = 'harbor';
   let graderLog = false;
   const files = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--out') out = argv[++i] ?? '';
     else if (argv[i] === '--label') label = argv[++i] ?? '';
-    else if (argv[i] === '--format') format = argv[++i] ?? '';
     else if (argv[i] === '--grader-log') graderLog = true;
     else if (argv[i].startsWith('-')) { console.error(`autofa-export : option inconnue ${argv[i]}`); return 2; }
     else files.push(argv[i]);
   }
   if (!out || !files.length) { console.error(USAGE); return 2; }
-  if (!FORMATS[format]) { console.error(`autofa-export : format inconnu « ${format} » (harbor, jsonl)`); return 2; }
   const records = files.flatMap((file) => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => {
     try { return [{ record: JSON.parse(line), source: path.basename(file) }]; } catch { return []; }
   }));
@@ -297,8 +282,8 @@ function main(argv) {
   try {
     result = convert(records, { label, readTranscript: readKeptTranscript, readGraderLog: graderLog ? readKeptGraderLog : undefined });
   } catch (err) { console.error(`autofa-export : ${err.message}`); return 2; }
-  const written = write(out, result.byModel, format);
-  for (const w of written) console.log(`${w.dir} : ${w.total} exécution(s), dont ${w.failed} en échec (label ${label}, format ${format})`);
+  const written = write(out, result.byModel);
+  for (const w of written) console.log(`${w.dir} : ${w.total} exécution(s), dont ${w.failed} en échec (label ${label})`);
   for (const [why, n] of Object.entries(result.skipped)) console.log(`  écartées : ${n} · ${why}`);
   if (!written.length) { console.error('autofa-export : aucune exécution convertible'); return 1; }
   if (written.every((w) => w.failed === w.total)) {

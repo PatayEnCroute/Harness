@@ -736,15 +736,14 @@ describe('evals : export AutoFA (autofa-export.mjs)', () => {
     assert.throws(() => convert([], opts({ label: 'pass' })), /label inconnu/);
   });
 
-  test('format jsonl : un dossier par modèle, lisible par le chargeur générique d\'AutoFA', () => {
+  test('un job par modèle, noms de modèle et de benchmark à part', () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
     const { byModel } = convert([record({}), record({ model: 'claude/autre', outcome_pass: false })], opts());
-    const written = write(out, byModel, 'jsonl');
+    const written = write(out, byModel);
     assert.deepEqual(written.map((w) => [path.basename(w.dir), w.total, w.failed]), [['m', 1, 0], ['claude_autre', 1, 1]]);
     const dir = path.join(out, 'claude_autre');
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'eval_metadata.json'), 'utf8')), { model: 'claude/autre', benchmark: 'hx-evals' });
-    // AutoFA préfère *parsed_trajectories*.jsonl dans un dossier : sources.json n'est pas pris pour une entrée.
-    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')), ['hx_parsed_trajectories.jsonl']);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['config.json', 'eval_metadata.json', 'sources.json', 'tdd-s__0']);
     assert.equal(taskId({ scenario: 's', variant: 'full' }), 's');
   });
 
@@ -771,7 +770,7 @@ describe('evals : export AutoFA (autofa-export.mjs)', () => {
     assert.equal(atif.steps[4].timestamp, 't4');
   });
 
-  test('format harbor : un job par modèle, tâche unique, journal du correcteur à part et sur demande', () => {
+  test('harbor : tâche unique, journal du correcteur à part et sur demande', () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
     const { byModel } = convert([record({ cost_usd: 0.5 }), record({ outcome_pass: false })],
       opts({ readGraderLog: (dir, label) => `✗ secret du correcteur (${label})` }));
@@ -785,7 +784,6 @@ describe('evals : export AutoFA (autofa-export.mjs)', () => {
     assert.equal(fs.readFileSync(path.join(w.dir, 'tdd-s__1', 'verifier', 'test-stdout.txt'), 'utf8'), '✗ secret du correcteur (resultat)');
     const trajectory = fs.readFileSync(path.join(w.dir, 'tdd-s__1', 'agent', 'trajectory.json'), 'utf8');
     assert.doesNotMatch(trajectory, /secret du correcteur/);
-    assert.throws(() => write(out, byModel, 'csv'), /format inconnu/);
     // Sans --grader-log (readGraderLog par défaut), aucun journal du correcteur.
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
     const [b] = write(bare, convert([record({ outcome_pass: false })], opts()).byModel);
