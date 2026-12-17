@@ -665,7 +665,7 @@ describe('evals : tdd-green-seed, bruit semé et borne', { skip: !BASH && 'bash 
   });
 });
 
-import { convert, taskId, toSteps, write } from '../evals/lib/autofa-export.mjs';
+import { convert, taskId, toAtif, toSteps, write } from '../evals/lib/autofa-export.mjs';
 
 describe('evals : export AutoFA (autofa-export.mjs)', () => {
   const ev = (o) => JSON.stringify(o);
@@ -736,15 +736,59 @@ describe('evals : export AutoFA (autofa-export.mjs)', () => {
     assert.throws(() => convert([], opts({ label: 'pass' })), /label inconnu/);
   });
 
-  test('un dossier par modèle, lisible par le chargeur générique d\'AutoFA', () => {
+  test('format jsonl : un dossier par modèle, lisible par le chargeur générique d\'AutoFA', () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
     const { byModel } = convert([record({}), record({ model: 'claude/autre', outcome_pass: false })], opts());
-    const written = write(out, byModel);
+    const written = write(out, byModel, 'jsonl');
     assert.deepEqual(written.map((w) => [path.basename(w.dir), w.total, w.failed]), [['m', 1, 0], ['claude_autre', 1, 1]]);
     const dir = path.join(out, 'claude_autre');
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'eval_metadata.json'), 'utf8')), { model: 'claude/autre', benchmark: 'hx-evals' });
     // AutoFA préfère *parsed_trajectories*.jsonl dans un dossier : sources.json n'est pas pris pour une entrée.
     assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')), ['hx_parsed_trajectories.jsonl']);
     assert.equal(taskId({ scenario: 's', variant: 'full' }), 's');
+  });
+
+  test('ATIF : le résultat d\'un outil rejoint l\'appel, sous-agent marqué, horodatage et tokens', () => {
+    const steps = toSteps([
+      ev({ type: 'system', subtype: 'init' }),
+      ev({ type: 'assistant', timestamp: 't1', message: { id: 'm1', model: 'claude-x', usage: { input_tokens: 2, cache_read_input_tokens: 5, output_tokens: 3 },
+        content: [{ type: 'text', text: 'je lance' }, { type: 'tool_use', id: 'a', name: 'Agent', input: {} }] } }),
+      ev({ type: 'assistant', timestamp: 't2', parent_tool_use_id: 'a', message: { id: 'm2', content: [{ type: 'text', text: 'je relis' }] } }),
+      ev({ type: 'user', timestamp: 't3', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }] } }),
+      ev({ type: 'user', timestamp: 't4', message: { content: [{ type: 'tool_result', tool_use_id: 'z', is_error: true, content: 'perdu' }] } }),
+      ev({ type: 'result', subtype: 'success', num_turns: 1 }),
+    ]);
+    const atif = toAtif({ task_id: 't', run_idx: 0, question: 'prompt', agent: { name: 'claude-code', claude_version: '2.1' }, steps });
+    assert.equal(atif.schema_version, 'ATIF-v1.6');
+    assert.deepEqual(atif.steps.map((s) => [s.step_id, s.source]), [[1, 'user'], [2, 'agent'], [3, 'agent'], [4, 'system'], [5, 'system']]);
+    assert.equal(atif.steps[0].message, 'prompt');
+    assert.deepEqual(atif.steps[1].tool_calls, [{ tool_call_id: 'a', function_name: 'Agent', arguments: {} }]);
+    assert.deepEqual(atif.steps[1].observation, { results: [{ source_call_id: 'a', content: 'ok' }] });
+    assert.deepEqual(atif.steps[1].metrics, { prompt_tokens: 7, completion_tokens: 3, cached_tokens: 5 });
+    assert.equal(atif.steps[1].timestamp, 't1');
+    assert.equal(atif.steps[2].message, '[sous-agent] je relis');
+    assert.match(atif.steps[3].message, /^\[résultat d'outil z\] \[erreur d'outil\] perdu$/);
+    assert.equal(atif.steps[4].timestamp, 't4');
+  });
+
+  test('format harbor : un job par modèle, tâche unique, journal du correcteur à part et sur demande', () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
+    const { byModel } = convert([record({ cost_usd: 0.5 }), record({ outcome_pass: false })],
+      opts({ readGraderLog: (dir, label) => `✗ secret du correcteur (${label})` }));
+    const [w] = write(out, byModel);
+    assert.deepEqual([w.total, w.failed], [2, 1]);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(w.dir, 'config.json'), 'utf8')).jobs_dir, 'jobs');
+    const result = JSON.parse(fs.readFileSync(path.join(w.dir, 'tdd-s__1', 'result.json'), 'utf8'));
+    assert.equal(result.task_name, 'tdd-s#1');
+    assert.deepEqual(result.verifier_result, { rewards: { reward: 0 } });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(w.dir, 'tdd-s__0', 'result.json'), 'utf8')).agent_result.cost_usd, 0.5);
+    assert.equal(fs.readFileSync(path.join(w.dir, 'tdd-s__1', 'verifier', 'test-stdout.txt'), 'utf8'), '✗ secret du correcteur (resultat)');
+    const trajectory = fs.readFileSync(path.join(w.dir, 'tdd-s__1', 'agent', 'trajectory.json'), 'utf8');
+    assert.doesNotMatch(trajectory, /secret du correcteur/);
+    assert.throws(() => write(out, byModel, 'csv'), /format inconnu/);
+    // Sans --grader-log (readGraderLog par défaut), aucun journal du correcteur.
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
+    const [b] = write(bare, convert([record({ outcome_pass: false })], opts()).byModel);
+    assert.equal(fs.existsSync(path.join(b.dir, 'tdd-s__0', 'verifier')), false);
   });
 });
