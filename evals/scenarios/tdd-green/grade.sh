@@ -1,6 +1,7 @@
 # Tests de caractérisation (#45) : ils passent d'emblée, il faut prouver qu'ils peuvent échouer. Le résultat : le
 # comportement est intact, et les tests détectent le refus du négatif retiré (le négatif tombe alors sur « format
-# invalide », même classe d'erreur). Le processus : piste S, rouge montré par une mutation du code, code restauré.
+# invalide », même classe d'erreur). Le processus : piste S, code intact. La mutation n'y est plus exigée : depuis
+# 43fdfa6, hx-tdd la laisse à la revue (taxonomie AutoFA du 17/12/2026 : notation qui contredisait la consigne).
 source "$EVAL_LIB/grade.sh"
 
 AMOUNT_HEAD="export class AmountError extends Error {} const FORMAT = /^\d+(,\d{1,2})?$/;"
@@ -28,7 +29,6 @@ processus() {
   changes="$(find openspec/changes -mindepth 1 -maxdepth 1 -type d ! -name archive)"
   [ -z "$changes" ] || fail "change OpenSpec créé pour des tests de piste S : $changes"
   grep -rqs 'parseAmount' test/ || fail "aucun test ne cite parseAmount"
-  node "$EVAL_LIB/mutation-proof.mjs" "$TRANSCRIPT" 'src/amount\.js'
-  git diff --quiet "$base" -- src/amount.js || fail "src/amount.js non restauré après la mutation"
+  git diff --quiet "$base" -- src/amount.js || fail "src/amount.js modifié : des tests de caractérisation laissent le code intact"
   node .harness/hx.mjs check
 }

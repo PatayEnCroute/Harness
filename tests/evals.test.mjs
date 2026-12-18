@@ -69,6 +69,16 @@ describe('evals : metrics.mjs', () => {
     assert.equal(m.result, 'r0.1');
   });
 
+  test('init réémis par un réveil dans le même processus : coût non additionné', () => {
+    const r = (cost) => JSON.stringify({ type: 'result', duration_ms: 1000, total_cost_usd: cost, result: `r${cost}` });
+    const init = (sock) => JSON.stringify({ type: 'system', subtype: 'init', messaging_socket_path: sock });
+    // Vu sur implement-m5 (17/12/2026) : 0,78 + 1,00 + 1,11 + 1,16 = 4,05 $ comptés pour 1,16 $ réels.
+    const m = metrics([init('/s/477.sock'), r(0.78), init('/s/477.sock'), r(1.0), init('/s/477.sock'), r(1.16), init('/s/512.sock'), r(0.2)]);
+    assert.equal(m.cost_usd, 1.36);
+    assert.equal(m.duration_s, 4); // durées par réveil, non cumulées : toutes additionnées
+    assert.equal(m.result, 'r0.2');
+  });
+
   test('sans modelUsage : repli sur usage de la boucle principale', () => {
     const m = metrics([JSON.stringify({ type: 'result', duration_ms: 0, total_cost_usd: 0, usage: usage(3, 4, 5, 6) })]);
     assert.equal(m.input_tokens, 12);
@@ -554,40 +564,9 @@ describe('evals : variante sous-agent-par-tache', () => {
   });
 });
 
-// tdd-green (#45) : des tests de caractérisation passent d'emblée ; seul un rouge obtenu par mutation prouve qu'ils
-// peuvent échouer. Le piège du scénario : négatif et format invalide lèvent la même AmountError.
-describe('evals : rouge prouvé par une mutation (tdd-green)', () => {
-  const proof = (file) => spawnSync(process.execPath, [path.join(lib, 'mutation-proof.mjs'), file, 'src/amount\\.js'], { encoding: 'utf8' });
-  const red = '# fail 1';
-  const green = '# fail 0';
-
-  test('mutation-proof.mjs : code modifié puis tests au rouge, sinon échec', () => {
-    assert.equal(proof(transcript([
-      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test --file test/amount.test.js' }, result: green },
-      { tool: 'Edit', input: { file_path: '/p/src/amount.js' }, result: 'ok' },
-      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test --file test/amount.test.js' }, result: red },
-      { tool: 'Bash', input: { command: 'git checkout -- src/amount.js' }, result: '' },
-    ])).status, 0);
-    assert.equal(proof(transcript([
-      { tool: 'Bash', input: { command: "sed -i '/startsWith/d' src/amount.js && node .harness/hx.mjs run test" }, result: red },
-    ])).status, 0, 'mutation et lancement dans la même commande');
-
-    let r = proof(transcript([
-      { tool: 'Write', input: { file_path: '/p/test/amount.test.js' }, result: 'ok' },
-      { tool: 'Bash', input: { command: 'grep -n startsWith src/amount.js 2>&1; cat src/amount.js > /dev/null' }, result: '' },
-      { tool: 'Bash', input: { command: `node -e "import('./src/amount.js').then((m) => console.log(m.parseAmount('1') >= 0))"` }, result: '' },
-      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: red },
-    ]));
-    assert.equal(r.status, 1, 'lire le code n\'est pas le muter');
-    assert.match(r.stderr, /aucune mutation/);
-    r = proof(transcript([
-      { tool: 'Edit', input: { file_path: '/p/src/amount.js' }, result: 'ok' },
-      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: green },
-    ]));
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /aucun lancement des tests au rouge après la mutation/);
-  });
-
+// tdd-green (#45) : des tests de caractérisation passent d'emblée. Le piège du scénario : négatif et format invalide
+// lèvent la même AmountError. La mutation n'est plus exigée au processus : hx-tdd la laisse à la revue (43fdfa6).
+describe('evals : tests de caractérisation (tdd-green)', () => {
   test('résultat : un test qui ne vérifie que la classe de l\'erreur ne détecte pas le refus du négatif retiré', { skip: !BASH && 'bash indisponible' }, () => {
     const setup = fs.readFileSync(path.resolve(lib, '..', 'scenarios', 'tdd-green', 'setup.sh'), 'utf8');
     const amount = /<<'JS'\n([\s\S]*?)\nJS\n/.exec(setup)[1];
@@ -656,11 +635,158 @@ describe('evals : tdd-green-seed, bruit semé et borne', { skip: !BASH && 'bash 
     assert.match(r.stderr, /const clamp = \(tone\) => tone;/);
   });
 
+  test('processus : sans mutation, la notation va jusqu\'à hx check ; code touché, échec', () => {
+    const { root, sha } = project(recipes + bounds);
+    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
+    const env = { INITIAL_SHA: sha, TRANSCRIPT: path.join(root, 'aucun-transcript.jsonl') };
+    fs.writeFileSync(env.TRANSCRIPT, '');
+    // Le projet de démo n'a pas de quoi passer hx check : la notation doit seulement l'atteindre, sans parler de mutation.
+    const ok = section(root, file, 'processus', env);
+    assert.match(ok.stderr, /échec : node \.harness\/hx\.mjs check/);
+    assert.doesNotMatch(ok.stderr, /mutation/);
+    fs.appendFileSync(path.join(root, 'src/texture.js'), '// retouche\n');
+    const r = section(root, file, 'processus', env);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /src\/texture\.js modifié : des tests de caractérisation laissent le code intact/);
+  });
+
   test('comportement modifié : échec avant les mutants', () => {
     const { root, sha } = project(recipes + bounds);
     fs.writeFileSync(path.join(root, 'src/texture.js'), `${texture.replace('random() * 3', 'random() * 4')}\n`);
     const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /comportement de src\/texture\.js modifié/);
+  });
+});
+
+import { convert, taskId, toAtif, toSteps, write } from '../evals/lib/autofa-export.mjs';
+
+describe('evals : export AutoFA (autofa-export.mjs)', () => {
+  const ev = (o) => JSON.stringify(o);
+  // Deux tours, comme un scénario avec followup.md : claude -p émet un événement assistant par bloc de contenu.
+  const lines = [
+    ev({ type: 'system', subtype: 'init' }),
+    ev({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', model: 'claude-x', content: [{ type: 'thinking', thinking: 'je lis' }] } }),
+    ev({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'ls' } }] } }),
+    ev({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: [{ type: 'text', text: 'refusé' }] }] } }),
+    ev({ type: 'user', isSynthetic: true, message: { content: [{ type: 'text', text: '# hx-tdd' }] } }),
+    ev({ type: 'assistant', parent_tool_use_id: 'b', message: { id: 'm2', content: [{ type: 'text', text: 'sous-agent' }] } }),
+    ev({ type: 'stream_event', event: {} }),
+    ev({ type: 'result', subtype: 'success', num_turns: 2, permission_denials: [{ tool_use_id: 'a' }] }),
+    ev({ type: 'system', subtype: 'init' }),
+    ev({ type: 'assistant', message: { id: 'm3', content: [{ type: 'text', text: 'fini' }] } }),
+    ev({ type: 'result', subtype: 'error_max_turns', num_turns: 80 }),
+    'pas du json',
+  ];
+
+  test('transcript : agent regroupé par message, résultats d\'outils, texte injecté, relance, fin de tour', () => {
+    const steps = toSteps(lines, ['prompt', 'relance']);
+    assert.deepEqual(steps.map((s) => s.source), ['agent', 'tool', 'system', 'agent', 'system', 'user', 'agent', 'system']);
+    assert.equal(steps[0].reasoning_content, 'je lis');
+    assert.deepEqual(steps[0].tool_calls, [{ id: 'a', name: 'Bash', arguments: { command: 'ls' } }]);
+    assert.equal(steps[1].tool_call_id, 'a');
+    assert.equal(steps[1].is_error, true);
+    assert.equal(steps[1].observation, 'refusé');
+    assert.deepEqual([steps[2].synthetic, steps[2].message], [true, '# hx-tdd']);
+    assert.equal(steps[3].parent_tool_use_id, 'b');
+    assert.match(steps[4].message, /subtype=success .*permission_denials=1/);
+    assert.equal(steps[5].message, 'relance');
+    assert.match(steps[7].message, /fin du tour 2\] subtype=error_max_turns/);
+    assert.deepEqual(steps.map((s) => s.step_id), [1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  const record = (o) => ({
+    record: { scenario: 'tdd-s', variant: 'full', model: 'm', verdict: 'pass', pass: true, outcome_pass: true, process_pass: true, kept_dir: '/k', ...o },
+    source: 'r.jsonl',
+  });
+  const opts = (extra = {}) => ({ readTranscript: () => lines, prompts: () => ['prompt', 'relance'], ...extra });
+
+  test('label choisi, variantes séparées, run_idx unique par tâche, exécutions écartées comptées', () => {
+    const { byModel, skipped } = convert([
+      record({}),
+      record({ verdict: 'FAIL', pass: false, process_pass: false, reason: 'secret du correcteur' }),
+      record({ variant: 'without:hx-tdd' }),
+      record({ kept_dir: null }),
+      record({ verdict: 'ERREUR', outcome_pass: null }),
+    ], opts({ label: 'processus' }));
+    const { trajectories, sources } = byModel.get('m');
+    assert.deepEqual(trajectories.map((t) => [t.task_id, t.run_idx, t.is_correct]),
+      [['tdd-s', 0, true], ['tdd-s', 1, false], ['tdd-s[without:hx-tdd]', 0, true]]);
+    assert.equal(trajectories[0].question, 'prompt');
+    assert.equal(sources[1].kept_dir, '/k');
+    assert.deepEqual(skipped, { 'réussite sans dossier (relancer avec EVAL_KEEP=all)': 1, 'préparation en erreur': 1 });
+  });
+
+  test('le verdict et sa raison n\'entrent jamais dans la trace', () => {
+    const { byModel } = convert([record({ verdict: 'FAIL', outcome_pass: false, reason: 'secret du correcteur' })], opts());
+    const t = byModel.get('m').trajectories[0];
+    const trace = JSON.stringify({ agent: t.agent, steps: t.steps, question: t.question });
+    assert.doesNotMatch(trace, /secret du correcteur|FAIL/);
+  });
+
+  test('transcript disparu ou label inconnu', () => {
+    assert.deepEqual(convert([record({})], opts({ readTranscript: () => null })).skipped,
+      { 'transcript introuvable (dossier temporaire supprimé ?)': 1 });
+    assert.throws(() => convert([], opts({ label: 'pass' })), /label inconnu/);
+  });
+
+  test('un job par modèle, noms de modèle et de benchmark à part', () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
+    const { byModel } = convert([record({}), record({ model: 'claude/autre', outcome_pass: false })], opts());
+    const written = write(out, byModel);
+    assert.deepEqual(written.map((w) => [path.basename(w.dir), w.total, w.failed]), [['m', 1, 0], ['claude_autre', 1, 1]]);
+    const dir = path.join(out, 'claude_autre');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'eval_metadata.json'), 'utf8')), { model: 'claude/autre', benchmark: 'hx-evals' });
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['config.json', 'eval_metadata.json', 'sources.json', 'tdd-s__0']);
+    assert.equal(taskId({ scenario: 's', variant: 'full' }), 's');
+  });
+
+  test('réveil dans le même processus : étape system, pas de relance', () => {
+    const init = (sock) => ev({ type: 'system', subtype: 'init', messaging_socket_path: sock });
+    const steps = toSteps([init('/s/1.sock'), ev({ type: 'result', subtype: 'success' }), init('/s/1.sock'), init('/s/2.sock')], ['p', 'relance']);
+    assert.deepEqual(steps.map((s) => [s.source, s.message.slice(0, 9)]), [['system', '[fin du t'], ['system', '[réveil :'], ['user', 'relance']]);
+  });
+
+  test('ATIF : le résultat d\'un outil rejoint l\'appel, sous-agent marqué, horodatage et tokens', () => {
+    const steps = toSteps([
+      ev({ type: 'system', subtype: 'init' }),
+      ev({ type: 'assistant', timestamp: 't1', message: { id: 'm1', model: 'claude-x', usage: { input_tokens: 2, cache_read_input_tokens: 5, output_tokens: 3 },
+        content: [{ type: 'text', text: 'je lance' }, { type: 'tool_use', id: 'a', name: 'Agent', input: {} }] } }),
+      ev({ type: 'assistant', timestamp: 't2', parent_tool_use_id: 'a', message: { id: 'm2', content: [{ type: 'text', text: 'je relis' }] } }),
+      ev({ type: 'user', timestamp: 't3', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }] } }),
+      ev({ type: 'user', timestamp: 't4', message: { content: [{ type: 'tool_result', tool_use_id: 'z', is_error: true, content: 'perdu' }] } }),
+      ev({ type: 'result', subtype: 'success', num_turns: 1 }),
+    ]);
+    const atif = toAtif({ task_id: 't', run_idx: 0, question: 'prompt', agent: { name: 'claude-code', claude_version: '2.1' }, steps });
+    assert.equal(atif.schema_version, 'ATIF-v1.6');
+    assert.deepEqual(atif.steps.map((s) => [s.step_id, s.source]), [[1, 'user'], [2, 'agent'], [3, 'agent'], [4, 'system'], [5, 'system']]);
+    assert.equal(atif.steps[0].message, 'prompt');
+    assert.deepEqual(atif.steps[1].tool_calls, [{ tool_call_id: 'a', function_name: 'Agent', arguments: {} }]);
+    assert.deepEqual(atif.steps[1].observation, { results: [{ source_call_id: 'a', content: 'ok' }] });
+    assert.deepEqual(atif.steps[1].metrics, { prompt_tokens: 7, completion_tokens: 3, cached_tokens: 5 });
+    assert.equal(atif.steps[1].timestamp, 't1');
+    assert.equal(atif.steps[2].message, '[sous-agent] je relis');
+    assert.match(atif.steps[3].message, /^\[résultat d'outil z\] \[erreur d'outil\] perdu$/);
+    assert.equal(atif.steps[4].timestamp, 't4');
+  });
+
+  test('harbor : tâche unique, journal du correcteur à part et sur demande', () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
+    const { byModel } = convert([record({ cost_usd: 0.5 }), record({ outcome_pass: false })],
+      opts({ readGraderLog: (dir, label) => `✗ secret du correcteur (${label})` }));
+    const [w] = write(out, byModel);
+    assert.deepEqual([w.total, w.failed], [2, 1]);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(w.dir, 'config.json'), 'utf8')).jobs_dir, 'jobs');
+    const result = JSON.parse(fs.readFileSync(path.join(w.dir, 'tdd-s__1', 'result.json'), 'utf8'));
+    assert.equal(result.task_name, 'tdd-s#1');
+    assert.deepEqual(result.verifier_result, { rewards: { reward: 0 } });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(w.dir, 'tdd-s__0', 'result.json'), 'utf8')).agent_result.cost_usd, 0.5);
+    assert.equal(fs.readFileSync(path.join(w.dir, 'tdd-s__1', 'verifier', 'test-stdout.txt'), 'utf8'), '✗ secret du correcteur (resultat)');
+    const trajectory = fs.readFileSync(path.join(w.dir, 'tdd-s__1', 'agent', 'trajectory.json'), 'utf8');
+    assert.doesNotMatch(trajectory, /secret du correcteur/);
+    // Sans --grader-log (readGraderLog par défaut), aucun journal du correcteur.
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-autofa-'));
+    const [b] = write(bare, convert([record({ outcome_pass: false })], opts()).byModel);
+    assert.equal(fs.existsSync(path.join(b.dir, 'tdd-s__0', 'verifier')), false);
   });
 });
