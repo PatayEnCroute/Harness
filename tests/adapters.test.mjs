@@ -134,11 +134,12 @@ describe('hx doctor : ce qui manque sur le poste pour chaque harness', () => {
 
   test('poste vierge : chaque harness dit quoi faire avant la première session', () => {
     const root = project();
-    const lines = checks(root, ['codex', 'opencode', 'antigravity', 'dsh'], { home: home(), version: () => null });
-    assert.equal(lines.filter((l) => /^warn .* absente du PATH/.test(l)).length, 4);
+    const lines = checks(root, ['codex', 'opencode', 'antigravity', 'dsh', 'vibe'], { home: home(), version: () => null });
+    assert.equal(lines.filter((l) => /^warn .* absente du PATH/.test(l)).length, 5);
     assert.ok(lines.some((l) => /^warn Codex : projet non approuvé[^\n]*\/hooks/.test(l)));
     assert.ok(lines.some((l) => /^warn Antigravity : dossier non approuvé/.test(l)));
     assert.ok(lines.some((l) => /^warn DeepSeek Harness : pont de hooks absent[^\n]*dsh-hooks-claude-code/.test(l)));
+    assert.ok(lines.some((l) => /^warn Mistral Vibe : dossier non approuvé/.test(l)));
     assert.ok(lines.some((l) => /^ok OpenCode : plugin/.test(l)));
   });
 
@@ -148,9 +149,11 @@ describe('hx doctor : ce qui manque sur le poste pour chaque harness', () => {
     put(h, '.codex/config.toml', `model = "x"\n\n[projects.${JSON.stringify('/ailleurs')}]\ntrust_level = "trusted"\n\n[projects.${JSON.stringify(root)}]\ntrust_level = "trusted"\n`);
     put(h, '.gemini/antigravity-cli/settings.json', JSON.stringify({ trustedWorkspaces: [root] }));
     put(h, '.dsh/profiles/web/cordis.patch.yml', "- insert:\n    - name: '@deepseek-ai/dsh-hooks-claude-code'\n");
-    const lines = checks(root, ['codex', 'opencode', 'antigravity', 'dsh'], { home: h });
+    put(h, '.vibe/trusted_folders.toml', JSON.stringify({ folders: { [root]: 'trusted' } }));
+    const lines = checks(root, ['codex', 'opencode', 'antigravity', 'dsh', 'vibe'], { home: h });
     assert.deepEqual(lines.filter((l) => !l.startsWith('ok ')), []);
     assert.ok(lines.includes('ok Codex : codex 9.9.9'));
+    assert.ok(lines.some((l) => /^ok Mistral Vibe : dossier approuvé/.test(l)));
   });
 
   test('Codex : l\'approbation d\'un autre projet ne compte pas', () => {

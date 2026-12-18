@@ -1,7 +1,7 @@
 {
   "name": "harness",
   "private": true,
-  "description": "Template Copier : harness Claude Code + OpenSpec, agnostique de la stack, porté sur Codex, OpenCode, Antigravity et DeepSeek Harness",
+  "description": "Template Copier : harness Claude Code + OpenSpec, agnostique de la stack, porté sur Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe",
   "bin": {
     "harness": "bin/harness.mjs"
   },

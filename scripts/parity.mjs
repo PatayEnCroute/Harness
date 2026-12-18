@@ -37,7 +37,7 @@ Job CI [\`parité des harness\`](../.github/workflows/ci.yml) ([exécutions](htt
 | Structure | Chaque skill, sous-agent, rule, hook et permission de la source a son fichier généré, ou son absence est déclarée | [\`tests/parity.test.mjs\`](../tests/parity.test.mjs) |
 | Comportement | Les mêmes scénarios de hooks, rejoués dans le protocole de chaque harness, donnent la décision de Claude Code | [\`tests/parity.test.mjs\`](../tests/parity.test.mjs) |
 | Génération | Synchronisation, dérive, retrait, fichiers existants jamais écrasés | [\`tests/adapters.test.mjs\`](../tests/adapters.test.mjs) |
-| Bout en bout | Installation avec les quatre harness, puis retrait d'un harness par \`copier update\` | [\`tests/e2e-adapters.sh\`](../tests/e2e-adapters.sh) |
+| Bout en bout | Installation avec les cinq harness, puis retrait d'un harness par \`copier update\` | [\`tests/e2e-adapters.sh\`](../tests/e2e-adapters.sh) |
 | Vrais outils | Règles Codex par la CLI Codex, \`opencode.json\` par le schéma officiel, TOML et YAML par leurs parseurs | [\`tests/validate-adapters.py\`](../tests/validate-adapters.py) |
 
 Non vérifié sur binaire : le plugin OpenCode, les hooks Antigravity et le pont DeepSeek, rejoués dans leur protocole documenté.

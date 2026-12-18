@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/PatayEnCroute/Harness/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/PatayEnCroute/Harness/actions/workflows/ci.yml)
 
-**Un cadre de travail prêt à l'emploi pour Claude Code, quelle que soit la stack. Compatible Codex, OpenCode, Antigravity et DeepSeek Harness.**
+**Un cadre de travail prêt à l'emploi pour Claude Code, quelle que soit la stack. Compatible Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe.**
 
 Tu décris ce que tu veux, tu valides le cadrage une fois, et Claude livre seul : spec, code testé, revue, PR. Le harness installe dans ton projet les **skills**, **agents**, **rules**, **hooks** et **contrôles CI** qui rendent ce cycle fiable, autour d'[OpenSpec](https://github.com/Fission-AI/OpenSpec).
 
@@ -12,7 +12,7 @@ Tu décris ce que tu veux, tu valides le cadrage une fois, et Claude livre seul 
 | ⚡ **En parallèle** | Chaque run tourne dans son propre worktree : tu cadres le change suivant pendant ce temps. |
 | ✅ **Jamais vert sans test** | `hx check` lance les mêmes contrôles en local et en CI ([workflow `hx-check`](template/.github/workflows/hx-check.yml.jinja) installé dans ton projet), et relie chaque scénario de spec à un test. |
 | 🧩 **Toute stack** | `/hx-setup` adapte les commandes (lint, tests, typecheck…) à ton projet. |
-| 🔁 **Cinq harness, une source** | Les fichiers de Codex, OpenCode, Antigravity et DeepSeek Harness sont générés depuis ceux de Claude Code. [La CI mesure leur parité](docs/parite.md) (job [`parité des harness`](.github/workflows/ci.yml)). |
+| 🔁 **Six harness, une source** | Les fichiers de Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe sont générés depuis ceux de Claude Code. [La CI mesure leur parité](docs/parite.md) (job [`parité des harness`](.github/workflows/ci.yml)). |
 
 > Pensé pour **Claude Code Desktop** : aucune commande à taper, la suite se choisit d'un clic. Le terminal reste pris en charge. Statut : éprouvé sur un vrai projet. [Présentation en schémas →](https://patayencroute.github.io/Harness/)
 
@@ -161,11 +161,13 @@ flowchart LR
       O[".opencode/"]
       Y[".agents/"]
       D[".dsh/ · .agents/skills/"]
+      V[".vibe/ · .vibe/skills/"]
     end
     C --> H
     O --> H
     Y --> H
     D --> H
+    V --> H
     H[".harness/hooks.mjs<br/>mêmes contrôles pour tous"]
 ```
 
@@ -175,6 +177,7 @@ flowchart LR
 | **OpenCode** (V1 ≥ 1.18.29, V2) | `opencode` | 98 % | Rien à faire : le plugin `.opencode/plugins/hx-harness.js` se charge seul. |
 | **Antigravity** (app, IDE, `agy`) | `antigravity` | 88 % | Approuve le dossier (Workspace Trust). Skills : `/hx-setup`. |
 | **DeepSeek Harness** (préversion) | `dsh` | 74 % | Ajoute le pont de hooks `@deepseek-ai/dsh-hooks-claude-code` à ton profil, puis lance `dsh --patch .dsh/harness.patch.yml`. |
+| **Mistral Vibe** (CLI et Desktop) | `vibe` | 98 % | Approuve le dossier (trust). Skills : `/hx-setup`. `.vibe/config.toml`, `.vibe/hooks.toml` et `.vibe/agents/` sont générés. |
 
 | Besoin | Commande |
 |---|---|
@@ -185,11 +188,11 @@ flowchart LR
 
 **Ce que la parité mesure** : 21 capacités (skills, sous-agents, rules, chaque hook, permissions…), chacune notée natif, équivalent, dégradé ou absent, avec sa raison : [`docs/parite.md`](docs/parite.md). Les écarts restants viennent des harness eux-mêmes : Codex ne restreint pas un sous-agent et n'offre l'outil de question que dans certains modes ; Antigravity ne montre pas la réponse à une question ; DeepSeek Harness n'a ni sous-agents en fichiers ni règles de permission.
 
-**Modèle des sous-agents** : `hx-explorer` demande un modèle léger (`haiku`). Pour les autres harness, nomme-le dans `.harness/config.json`, puis relance `hx adapters` : `"adapters": { "models": { "codex": { "haiku": "<modèle>" }, "opencode": { "haiku": "<fournisseur>/<modèle>" } } }`. Vide : modèle de la session.
+**Modèle des sous-agents** : `hx-explorer` demande un modèle léger (`haiku`). Pour les autres harness, nomme-le dans `.harness/config.json`, puis relance `hx adapters` : `"adapters": { "models": { "codex": { "haiku": "<modèle>" }, "opencode": { "haiku": "<fournisseur>/<modèle>" }, "vibe": { "haiku": "<alias>" } } }`. Vide : modèle de la session.
 
 **Garde de livraison, pour tout harness** : `hx openspec archive` (et `hx ship-gate`, première étape de `/hx-ship`) refuse sans décision de l'utilisateur ni indice de confiance suffisant. Elle ne dépend d'aucun hook pour refuser.
 
-> ⚠️ Vérifié en CI par de vrais outils : les règles Codex par la CLI Codex (`execpolicy check`), `.opencode/opencode.json` par le schéma officiel d'OpenCode, les fichiers TOML et YAML par leurs parseurs. Non vérifié sur binaire : le plugin OpenCode, les hooks Antigravity et le pont DeepSeek, rejoués seulement dans leur protocole documenté (10/11/2026).
+> ⚠️ Vérifié en CI par de vrais outils : les règles Codex par la CLI Codex (`execpolicy check`), `.opencode/opencode.json` par le schéma officiel d'OpenCode, les fichiers TOML et YAML par leurs parseurs. Non vérifié sur binaire : le plugin OpenCode, les hooks Antigravity, le pont DeepSeek et les hooks Vibe (`.vibe/hooks.toml` validé par parseur TOML), rejoués seulement dans leur protocole documenté (10/11/2026).
 
 ---
 
@@ -202,7 +205,7 @@ flowchart LR
 | **7 agents** | `hx-explorer`, `hx-implementer`, `hx-spec-reviewer`, `hx-code-reviewer`, `hx-security-reviewer`, `hx-architect`, `hx-verifier` |
 | **4 rules** | `openspec` · `testing` · `architecture` (feature-first, proportionnée) · `comments` (comme le code voisin ; un commentaire qui contredit le code est bloquant) |
 | **5 hooks** | `SessionStart` : prochaine action de chaque change · `UserPromptSubmit` : ton « livre <change> » noté comme un clic · `PreToolUse` : rappel sur un fichier sensible, `/hx-ship` refusé à Claude sans ta décision (clic « livrer » ou « livre <change> ») ni indice suffisant · `PostToolUse` : lint du fichier édité, réponse à « Livraison » notée · `Stop` : contrôles rapides et chemins protégés avant de rendre la main |
-| **Autres harness** (si `tools`) | `AGENTS.md` · `.codex/` · `.opencode/` · `.agents/` · `.dsh/`, générés par `hx adapters` ([détail](#autres-harness)) |
+| **Autres harness** (si `tools`) | `AGENTS.md` · `.codex/` · `.opencode/` · `.agents/` · `.dsh/` · `.vibe/`, générés par `hx adapters` ([détail](#autres-harness)) |
 | **CLI `hx`** | `check` (openspec, archives, pistes, trace `@scenario`, lint, typecheck, arch, test) · `run` (une commande du contrat) · `status` (état des runs) · `confidence` (livraison automatique) · `review-record` (compteurs de revue tirés du journal des constats) · `review-delta` (ce que la revue de PR doit relire) · `ship-gate` (garde de livraison) · `incident` (environnement cassé signalé par l'agent, montré à la session suivante) · `worktree` · `doctor` · `adapters` (fichiers des autres harness) · `stats` (mesures d'élagage) · `trace` · `detect` · `migrate` · `openspec` (version épinglée) |
 
 <details>
@@ -222,7 +225,7 @@ Interdit : éditer `hx.mjs`, `hooks.mjs`, `adapters.mjs` et `versions.json` (gé
 |---|---|
 | `CLAUDE.md`, `.claude/`, `.harness/hx.mjs`, `.harness/hooks.mjs`, `.harness/adapters.mjs`, `openspec/config.yaml`, `.github/workflows/hx-check.yml` | `.harness/config.json`, `.harness/project.md`, `.harness/ci/setup/action.yml`, `.github/dependabot.yml`, `.github/CODEOWNERS`, `.claude/rules/stack-*.md` |
 
-Un fichier générique s'améliore dans Harness, pas dans le projet. Les fichiers des autres harness (`AGENTS.md`, `.codex/`, `.agents/`, `.opencode/`, `.dsh/`) sont générés par `hx adapters` : ils se corrigent dans leur source.
+Un fichier générique s'améliore dans Harness, pas dans le projet. Les fichiers des autres harness (`AGENTS.md`, `.codex/`, `.agents/`, `.opencode/`, `.dsh/`, `.vibe/`) sont générés par `hx adapters` : ils se corrigent dans leur source.
 
 ---
 
@@ -233,7 +236,7 @@ Un fichier générique s'améliore dans Harness, pas dans le projet. Les fichier
 | **Mettre à jour** | Dis « mets à jour le harness » (`/hx-update`) : Claude lance Copier (dernier tag), tranche les conflits avec toi en choix cliquables, vérifie et commite. `hx doctor` signale un projet en retard. |
 | **Résoudre un conflit** | Fait par `/hx-update`. À la main : `hx doctor` liste les marqueurs `<<<<<<<` et fichiers `.rej` ; garde la version du template sauf personnalisation voulue, nettoie, relance `hx doctor`, commite. |
 | **Ajouter ou retirer un harness** | `node .harness/hx.mjs adapters --tools claude,codex,…`, puis commite. `hx doctor` dit ce qui manque sur ton poste pour chacun. |
-| **Protéger le harness** | Avec `codeowners`, `.github/CODEOWNERS` couvre `.harness/`, `.claude/settings.json`, `.github/`, `openspec/specs/` et, avec d'autres harness, leurs hooks et permissions (`.codex/`, `.agents/hooks.json`, `.opencode/`, `.dsh/`). À combiner avec « Require review from Code Owners ». |
+| **Protéger le harness** | Avec `codeowners`, `.github/CODEOWNERS` couvre `.harness/`, `.claude/settings.json`, `.github/`, `openspec/specs/` et, avec d'autres harness, leurs hooks et permissions (`.codex/`, `.agents/hooks.json`, `.opencode/`, `.dsh/`, `.vibe/`). À combiner avec « Require review from Code Owners ». |
 
 <details>
 <summary><b>Désinstaller</b></summary>
@@ -272,7 +275,7 @@ Un seul workflow, [`ci.yml`](.github/workflows/ci.yml) ([dernières exécutions]
 | `e2e (cycle OpenSpec)` | Change, trace, garde de livraison, archive | `tests/e2e-openspec.sh` | [`e2e-openspec.sh`](tests/e2e-openspec.sh) |
 | `e2e (copier update)` | Mise à jour sans écraser le spécifique | `tests/e2e-update.sh` | [`e2e-update.sh`](tests/e2e-update.sh) |
 | `e2e (lanceur npx)` | `npx github:PatayEnCroute/Harness` | `tests/e2e-launcher.sh` | [`e2e-launcher.sh`](tests/e2e-launcher.sh), [`bin/harness.mjs`](bin/harness.mjs) |
-| `parité des harness` | Tableau [`docs/parite.md`](docs/parite.md) à jour et au-dessus du plancher ; niveaux prouvés ; installation avec les quatre harness ; fichiers générés validés par de vrais outils | `npm run parity`, `tests/e2e-adapters.sh` | [`scripts/parity.mjs`](scripts/parity.mjs), [`parity.test.mjs`](tests/parity.test.mjs), [`adapters.test.mjs`](tests/adapters.test.mjs), [`e2e-adapters.sh`](tests/e2e-adapters.sh), [`validate-adapters.py`](tests/validate-adapters.py) |
+| `parité des harness` | Tableau [`docs/parite.md`](docs/parite.md) à jour et au-dessus du plancher ; niveaux prouvés ; installation avec les cinq harness ; fichiers générés validés par de vrais outils | `npm run parity`, `tests/e2e-adapters.sh` | [`scripts/parity.mjs`](scripts/parity.mjs), [`parity.test.mjs`](tests/parity.test.mjs), [`adapters.test.mjs`](tests/adapters.test.mjs), [`e2e-adapters.sh`](tests/e2e-adapters.sh), [`validate-adapters.py`](tests/validate-adapters.py) |
 
 Le job `parité des harness` publie le tableau de parité dans le résumé de son exécution. Pas d'evals en CI : elles tournent en local, avec ta session Claude Code ([`evals/README.md`](evals/README.md)).
 

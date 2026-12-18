@@ -21,7 +21,7 @@ export const DOCTOR_STEPS = ['lint', 'typecheck', 'build', 'arch', 'test'];
 export const CONFIG_PATH = '.harness/config.json';
 const LOCAL_SETTINGS = '.claude/settings.local.json';
 // Dossiers des autres harness, générés par `hx adapters` (adapters.mjs).
-const ADAPTER_DIRS = ['.codex', '.agents', '.opencode', '.dsh'];
+const ADAPTER_DIRS = ['.codex', '.agents', '.opencode', '.dsh', '.vibe'];
 
 const VALUE_FLAGS = new Set(['file', 'component', 'path', 'branch', 'since', 'tools', 'change']);
 const TAIL_LINES = 60;
@@ -1963,7 +1963,7 @@ const HELP = `hx : contrat de commandes du harness
   hx review-delta [<change>] [--json]
                       ce que la revue d'une PR doit relire : rien, les commits de code posés après la relecture
                       du run (x-review-head), ou toute la PR
-  hx adapters [--tools codex,opencode,antigravity,dsh] [--check] [--force] [--parity]
+  hx adapters [--tools codex,opencode,antigravity,dsh,vibe] [--check] [--force] [--parity]
                       génère les fichiers des autres harness depuis CLAUDE.md et .claude/ (sans --tools : ceux déjà choisis)
                       --check : 1 si un fichier généré est périmé · --parity : tableau de parité par harness
   hx ship-gate [<change>]

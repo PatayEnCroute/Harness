@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Adaptateurs du harness pour Codex, OpenCode, Antigravity et DeepSeek Harness.
+// Adaptateurs du harness pour Codex, OpenCode, Antigravity, DeepSeek Harness et Mistral Vibe.
 // Fichier géré par le template Harness : les améliorations se font dans Harness, puis `copier update`.
 //
 // Une seule source : CLAUDE.md, .claude/ (skills, agents, rules, settings.json) et .harness/project.md.
@@ -143,13 +143,14 @@ function strictFrontmatter(text) {
   return `---\n${head}\n---\n${text.slice(m[0].length)}`;
 }
 
-// Copie des skills dans .agents/skills (Codex, Antigravity, DeepSeek Harness). « $ARGUMENTS » n'est remplacé que par Claude Code.
-function sharedSkills(source) {
+// Copie des skills dans .agents/skills (Codex, Antigravity, DeepSeek Harness) ou .vibe/skills (Mistral Vibe).
+// « $ARGUMENTS » n'est remplacé que par Claude Code.
+function sharedSkills(source, dir = '.agents/skills') {
   const out = {};
   for (const skill of source.skills) {
     for (const rel of skill.files) {
       const file = path.join(skill.dir, rel);
-      out[`.agents/skills/${skill.name}/${rel}`] = rel === 'SKILL.md'
+      out[`${dir}/${skill.name}/${rel}`] = rel === 'SKILL.md'
         ? strictFrontmatter(readText(file)).replace(/`?\$ARGUMENTS`?/g, 'l\'argument donné avec la demande')
         : fs.readFileSync(file);
     }
@@ -463,6 +464,91 @@ function dshFiles(source) {
   return out;
 }
 
+// Outils de Vibe par outil Claude Code, pour `enabled_tools` des sous-agents (un profil ne peut que restreindre la session).
+const VIBE_TOOLS = {
+  Read: ['read_file'],
+  Grep: ['bash', 'git_bash'],
+  Glob: ['bash', 'git_bash'],
+  Bash: ['bash', 'git_bash'],
+  Edit: ['edit'],
+  Write: ['write_file'],
+  Skill: ['skill'],
+  WebSearch: ['web_search'],
+  WebFetch: ['connector_web_search_open_url'],
+  AskUserQuestion: ['ask_user_question'],
+  EnterWorktree: ['enter_worktree'],
+};
+
+// Événements de hooks Claude Code vers les types de hooks Vibe (hooks.toml). pre_agent tient lieu de UserPromptSubmit,
+// post_agent de Stop : un « deny » y relance un tour (budget natif de 3 retries par turn). Les hooks partent du cwd
+// de la session (racine du projet ou worktree) : le chemin relatif suffit.
+const VIBE_HOOK_TYPES = {
+  SessionStart: 'session_start',
+  UserPromptSubmit: 'pre_agent',
+  PreToolUse: 'pre_tool',
+  PostToolUse: 'post_tool',
+  Stop: 'post_agent',
+};
+const VIBE_HOOK_MATCH = {
+  SessionStart: 're:startup|resume|fork',
+  PreToolUse: 're:edit|write_file|skill|bash|git_bash|process_start',
+  PostToolUse: 're:edit|write_file|ask_user_question',
+  Stop: 'main',
+};
+
+function vibeFiles(source) {
+  const out = { ...sharedSkills(source, '.vibe/skills') };
+  for (const agent of source.agents) {
+    const tools = [...new Set(agent.tools.flatMap((t) => VIBE_TOOLS[t] ?? []))];
+    const model = source.model('vibe', agent.model);
+    out[`.vibe/agents/${agent.name}.toml`] = [
+      `# ${NOTE}`,
+      'agent_type = "subagent"',
+      `description = ${JSON.stringify(agent.description)}`,
+      ...(model ? [`active_model = ${JSON.stringify(model)}`] : []),
+      `enabled_tools = ${JSON.stringify(tools)}`,
+      `instructions = ${tomlString(agent.body.replace(/^\n+/, ''))}`,
+      '',
+    ].join('\n');
+  }
+  const hooks = [];
+  for (const [event, type] of Object.entries(VIBE_HOOK_TYPES)) {
+    if (!source.hooks[event]) continue;
+    hooks.push(
+      '[[hooks]]',
+      `name = "hx-${HOOK_EVENTS[event]}"`,
+      `type = "${type}"`,
+      ...(VIBE_HOOK_MATCH[event] ? [`match = "${VIBE_HOOK_MATCH[event]}"`] : []),
+      `command = "node .harness/hooks.mjs ${HOOK_EVENTS[event]} --tool vibe"`,
+      `timeout = ${source.hooks[event].timeout ?? 60}`,
+      '',
+    );
+  }
+  if (hooks.length) {
+    out['.vibe/hooks.toml'] = [`# ${NOTE}`, '# Chargé quand le dossier est approuvé (trust).', '', ...hooks].join('\n');
+  }
+  if (source.allow.length || source.deny.length) {
+    const lines = [
+      `# ${NOTE}`,
+      '# Projet uniquement : ~/.vibe/config.toml reste le tien.',
+      '',
+    ];
+    if (source.allow.length) {
+      // Sur Windows natif, git_bash et powershell ne lisent pas [tools.bash] : les trois sections.
+      for (const shell of ['bash', 'git_bash', 'powershell']) {
+        lines.push(`[tools.${shell}]`, `allowlist_extra = ${JSON.stringify(source.allow)}`, '');
+      }
+    }
+    if (source.deny.length) {
+      for (const fileTool of ['edit', 'write_file']) {
+        lines.push(`[tools.${fileTool}]`, `denylist = ${JSON.stringify(source.deny)}`, '');
+      }
+    }
+    out['.vibe/config.toml'] = lines.join('\n');
+  }
+  return out;
+}
+
 // Ce que chaque harness appelle autrement : repris dans AGENTS.md, pour que skills et consignes restent ceux de Claude Code.
 export const TOOLS = {
   codex: {
@@ -511,6 +597,18 @@ export const TOOLS = {
       ask: 'outil `ask_user_question`',
       worktree: 'outil `create_worktree` s\'il est activé, sinon lance les commandes depuis le dossier du worktree (`workdir`)',
       auto: 'préréglage de permissions (`/permission`)',
+    },
+  },
+  vibe: {
+    label: 'Mistral Vibe',
+    files: vibeFiles,
+    terms: {
+      skill: '`/hx-…` (menu `/`, dossier `.vibe/skills/` lu nativement)',
+      opsx: '`/opsx-…` (skills OpenSpec dans `.vibe/skills/`, `openspec init --tools vibe`)',
+      agent: 'sous-agent `hx-…` (`.vibe/agents/*.toml`, outil `agents.spawn`)',
+      ask: 'outil `ask_user_question`',
+      worktree: 'outil `enter_worktree`',
+      auto: 'politique d\'approbation de la session (Ask / Accept Edits / Smart Approve / Auto Approve)',
     },
   },
 };
@@ -679,6 +777,12 @@ const HARNESS_CHECKS = {
       ? ['ok', 'pont de hooks installé ; lancer avec dsh --patch .dsh/harness.patch.yml']
       : ['warn', 'pont de hooks absent du profil : dsh plugin --profile <profil> add @deepseek-ai/dsh-hooks-claude-code@next, puis lancer avec dsh --patch .dsh/harness.patch.yml'];
   } },
+  vibe: { bin: 'vibe', check: (root, home, env) => {
+    const trusted = readText(path.join(env.VIBE_HOME ?? path.join(home, '.vibe'), 'trusted_folders.toml'));
+    return trusted.includes(root) || trusted.includes(JSON.stringify(root).slice(1, -1))
+      ? ['ok', 'dossier approuvé (trust) : .vibe/ du projet chargé']
+      : ['warn', 'dossier non approuvé : .vibe/ (config.toml, hooks.toml, skills, agents) du dépôt est ignoré. Approuve le dossier dans Vibe, ou lance avec --trust'];
+  } },
 };
 
 // Une ligne par contrôle : { level, label, detail }. run: false saute l'appel des binaires (hx doctor --no-run).
@@ -719,47 +823,47 @@ const A = 'absent';
 // un fichier généré (structure) ou un scénario de hook rejoué dans le protocole du harness (comportement).
 export const CAPABILITIES = [
   { id: 'instructions', label: 'Consignes du projet', claude: 'CLAUDE.md',
-    codex: [E, 'AGENTS.md généré'], opencode: [E, 'AGENTS.md généré'], antigravity: [E, 'AGENTS.md généré'], dsh: [E, 'AGENTS.md généré, CLAUDE.md écarté par le patch'] },
+    codex: [E, 'AGENTS.md généré'], opencode: [E, 'AGENTS.md généré'], antigravity: [E, 'AGENTS.md généré'], dsh: [E, 'AGENTS.md généré, CLAUDE.md écarté par le patch'], vibe: [E, 'AGENTS.md généré'] },
   { id: 'project-map', label: 'Carte du projet', claude: 'import `@.harness/project.md`',
-    codex: [E, 'recopiée dans AGENTS.md'], opencode: [E, 'recopiée dans AGENTS.md'], antigravity: [E, 'recopiée dans AGENTS.md'], dsh: [E, 'recopiée dans AGENTS.md'] },
+    codex: [E, 'recopiée dans AGENTS.md'], opencode: [E, 'recopiée dans AGENTS.md'], antigravity: [E, 'recopiée dans AGENTS.md'], dsh: [E, 'recopiée dans AGENTS.md'], vibe: [E, 'recopiée dans AGENTS.md'] },
   { id: 'skills', label: 'Skills', claude: '`.claude/skills/`',
-    codex: [N, '`.agents/skills/`'], opencode: [N, 'lit `.claude/skills/`'], antigravity: [N, '`.agents/skills/`'], dsh: [N, '`.agents/skills/`'] },
+    codex: [N, '`.agents/skills/`'], opencode: [N, 'lit `.claude/skills/`'], antigravity: [N, '`.agents/skills/`'], dsh: [N, '`.agents/skills/`'], vibe: [N, '`.vibe/skills/`'] },
   { id: 'skills-on-demand', label: 'Skills lancés seulement à la demande', claude: '`disable-model-invocation`',
-    codex: [E, '`agents/openai.yaml` : `allow_implicit_invocation: false`'], opencode: [N, 'champ reconnu (V2) ; ignoré en V1'], antigravity: [D, 'champ ignoré : la description dit « à la demande »'], dsh: [N, 'champ reconnu'] },
+    codex: [E, '`agents/openai.yaml` : `allow_implicit_invocation: false`'], opencode: [N, 'champ reconnu (V2) ; ignoré en V1'], antigravity: [D, 'champ ignoré : la description dit « à la demande »'], dsh: [N, 'champ reconnu'], vibe: [N, 'champ `disable-model-invocation` reconnu'] },
   { id: 'agents', label: 'Sous-agents', claude: '`.claude/agents/*.md`',
-    codex: [E, '`.codex/agents/*.toml`'], opencode: [E, '`.opencode/agents/*.md`'], antigravity: [E, '`.agents/agents/*.md`'], dsh: [D, 'pas de sous-agent en fichier : outil `subagent` avec la consigne de `.claude/agents/`'] },
+    codex: [E, '`.codex/agents/*.toml`'], opencode: [E, '`.opencode/agents/*.md`'], antigravity: [E, '`.agents/agents/*.md`'], dsh: [D, 'pas de sous-agent en fichier : outil `subagent` avec la consigne de `.claude/agents/`'], vibe: [E, '`.vibe/agents/*.toml` (`agent_type = "subagent"`), outil `agents.spawn`'] },
   { id: 'agents-read-only', label: 'Sous-agents en lecture seule', claude: 'liste `tools` sans Edit ni Write',
-    codex: [D, 'consigne seulement : pas de restriction par agent'], opencode: [E, '`permission.edit: deny`'], antigravity: [E, 'liste `tools` sans outil d\'écriture'], dsh: [D, 'consigne seulement'] },
+    codex: [D, 'consigne seulement : pas de restriction par agent'], opencode: [E, '`permission.edit: deny`'], antigravity: [E, 'liste `tools` sans outil d\'écriture'], dsh: [D, 'consigne seulement'], vibe: [E, '`enabled_tools` du profil, sans outil d\'écriture'] },
   { id: 'agents-model', label: 'Modèle léger pour l\'exploration', claude: '`model: haiku`',
-    codex: [E, '`adapters.models` de `.harness/config.json` (vide : modèle de la session)'], opencode: [E, '`adapters.models` de `.harness/config.json` (vide : modèle de la session)'], antigravity: [E, '`model: flash`, réglable par `adapters.models`'], dsh: [A, 'pas de sous-agent en fichier : modèle de la session'] },
+    codex: [E, '`adapters.models` de `.harness/config.json` (vide : modèle de la session)'], opencode: [E, '`adapters.models` de `.harness/config.json` (vide : modèle de la session)'], antigravity: [E, '`model: flash`, réglable par `adapters.models`'], dsh: [A, 'pas de sous-agent en fichier : modèle de la session'], vibe: [E, '`active_model` du profil, réglable par `adapters.models` (vide : modèle de la session)'] },
   { id: 'rules', label: 'Rules ciblées par chemin', claude: '`.claude/rules/*.md` (`paths:`)',
-    codex: [E, 'hook `PreToolUse` : règle injectée à la première édition d\'un fichier concerné'], opencode: [E, 'plugin : règle jointe au résultat de la première édition concernée'], antigravity: [N, '`.agents/rules/*.md` (`trigger: glob`)'], dsh: [E, 'pont de hooks : règle injectée à la première édition concernée'] },
+    codex: [E, 'hook `PreToolUse` : règle injectée à la première édition d\'un fichier concerné'], opencode: [E, 'plugin : règle jointe au résultat de la première édition concernée'], antigravity: [N, '`.agents/rules/*.md` (`trigger: glob`)'], dsh: [E, 'pont de hooks : règle injectée à la première édition concernée'], vibe: [E, 'hook `pre_tool` : règle injectée à la première édition, rendue au `post_tool`'] },
   { id: 'hook-session-start', label: 'Démarrage : prochaine action de chaque change', claude: 'hook `SessionStart`',
-    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin, événement `session.created`'], antigravity: [N, '`.agents/hooks.json`'], dsh: [D, 'pont expérimental ; le contexte peut arriver après la première requête'] },
+    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin, événement `session.created`'], antigravity: [N, '`.agents/hooks.json`'], dsh: [D, 'pont expérimental ; le contexte peut arriver après la première requête'], vibe: [N, '`.vibe/hooks.toml` : `session_start`, `additional_context`'] },
   { id: 'hook-ship-message', label: '« livre <change> » noté comme une décision', claude: 'hook `UserPromptSubmit`',
-    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin, admission du prompt'], antigravity: [E, 'hook `PreInvocation`, dédoublonné'], dsh: [N, 'pont de hooks'] },
+    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin, admission du prompt'], antigravity: [E, 'hook `PreInvocation`, dédoublonné'], dsh: [N, 'pont de hooks'], vibe: [E, 'hook `pre_agent` : `prompt`, `additional_context`'] },
   { id: 'hook-protected', label: 'Rappel sur un fichier protégé', claude: 'hook `PreToolUse`',
-    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin : note jointe au résultat de l\'outil'], antigravity: [D, 'motif joint à la décision, sans garantie qu\'il atteigne l\'agent'], dsh: [N, 'pont de hooks'] },
+    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin : note jointe au résultat de l\'outil'], antigravity: [D, 'motif joint à la décision, sans garantie qu\'il atteigne l\'agent'], dsh: [N, 'pont de hooks'], vibe: [E, 'hook `post_tool` : note jointe au résultat de l\'édition'] },
   { id: 'hook-ship-guard', label: '`/hx-ship` refusé sans décision ni indice suffisant', claude: 'hook `PreToolUse` sur l\'outil Skill',
-    codex: [E, 'pas d\'outil Skill visible : la garde est dans `hx` (`hx ship-gate`, `hx openspec archive`)'], opencode: [N, 'plugin, outil `skill`'], antigravity: [E, 'lecture de `SKILL.md` vue ; confirmation native demandée à l\'utilisateur'], dsh: [N, 'pont de hooks, outil `skill`'] },
+    codex: [E, 'pas d\'outil Skill visible : la garde est dans `hx` (`hx ship-gate`, `hx openspec archive`)'], opencode: [N, 'plugin, outil `skill`'], antigravity: [E, 'lecture de `SKILL.md` vue ; confirmation native demandée à l\'utilisateur'], dsh: [N, 'pont de hooks, outil `skill`'], vibe: [E, 'hook `pre_tool` sur `skill` : `decision: "deny"` ; la garde reste dans `hx`'] },
   { id: 'hook-lint', label: 'Lint du fichier édité', claude: 'hook `PostToolUse`',
-    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin : retour joint au résultat de l\'outil'], antigravity: [E, 'retour gardé par `PostToolUse`, injecté par `PreInvocation` à l\'appel suivant au modèle'], dsh: [N, 'pont de hooks'] },
+    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin : retour joint au résultat de l\'outil'], antigravity: [E, 'retour gardé par `PostToolUse`, injecté par `PreInvocation` à l\'appel suivant au modèle'], dsh: [N, 'pont de hooks'], vibe: [E, 'hook `post_tool` : `additional_context`, ou `deny` qui remplace la sortie'] },
   { id: 'hook-ship-click', label: 'Clic « livrer » noté comme une décision', claude: 'hook `PostToolUse` sur AskUserQuestion',
-    codex: [D, '`request_user_input` selon le mode ; sinon message « livre <change> »'], opencode: [E, 'plugin, outil `question`'], antigravity: [E, 'réponse invisible aux hooks : confirmation native au lancement de `/hx-ship`'], dsh: [D, 'réponse en texte libre : notée seulement si un seul choix y figure'] },
+    codex: [D, '`request_user_input` selon le mode ; sinon message « livre <change> »'], opencode: [E, 'plugin, outil `question`'], antigravity: [E, 'réponse invisible aux hooks : confirmation native au lancement de `/hx-ship`'], dsh: [D, 'réponse en texte libre : notée seulement si un seul choix y figure'], vibe: [N, 'hook `post_tool` sur `ask_user_question` : réponse dans `tool_output`'] },
   { id: 'hook-stop', label: 'Contrôles rapides avant de rendre la main', claude: 'hook `Stop`',
-    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin : nouveau tour si un contrôle échoue'], antigravity: [N, '`.agents/hooks.json`'], dsh: [E, 'pont de hooks, garde anti-boucle dans hooks.mjs'] },
+    codex: [N, '`.codex/hooks.json`'], opencode: [E, 'plugin : nouveau tour si un contrôle échoue'], antigravity: [N, '`.agents/hooks.json`'], dsh: [E, 'pont de hooks, garde anti-boucle dans hooks.mjs'], vibe: [E, 'hook `post_agent` : `deny` relance un tour (budget natif de 3 retries) ; garde anti-boucle dans hooks.mjs'] },
   { id: 'permissions-allow', label: 'Commandes autorisées sans confirmation', claude: '`permissions.allow`',
-    codex: [E, '`.codex/rules/harness.rules` (préfixes)'], opencode: [E, '`.opencode/opencode.json`'], antigravity: [E, 'hook `PreToolUse` : `auto_approve` sur les commandes simples'], dsh: [A, 'pas de règle par commande : préréglage de permissions'] },
+    codex: [E, '`.codex/rules/harness.rules` (préfixes)'], opencode: [E, '`.opencode/opencode.json`'], antigravity: [E, 'hook `PreToolUse` : `auto_approve` sur les commandes simples'], dsh: [A, 'pas de règle par commande : préréglage de permissions'], vibe: [E, '`allowlist_extra` de `[tools.bash]` (et `git_bash`, `powershell`) dans `.vibe/config.toml`'] },
   { id: 'permissions-deny', label: 'Fichiers du harness non éditables', claude: '`permissions.deny`',
-    codex: [E, 'hook `PreToolUse` sur `apply_patch`'], opencode: [E, '`permission.edit` et plugin'], antigravity: [E, 'hook `PreToolUse`'], dsh: [E, 'pont de hooks'] },
+    codex: [E, 'hook `PreToolUse` sur `apply_patch`'], opencode: [E, '`permission.edit` et plugin'], antigravity: [E, 'hook `PreToolUse`'], dsh: [E, 'pont de hooks'], vibe: [E, '`denylist` des outils fichier dans `.vibe/config.toml` + hook `pre_tool`'] },
   { id: 'env', label: 'Variables d\'environnement de session', claude: '`env` de settings.json',
-    codex: [E, '`.codex/config.toml` (`shell_environment_policy`)'], opencode: [E, 'plugin, environnement du shell'], antigravity: [A, 'aucun réglage de projet'], dsh: [A, 'aucun réglage de projet'] },
+    codex: [E, '`.codex/config.toml` (`shell_environment_policy`)'], opencode: [E, 'plugin, environnement du shell'], antigravity: [A, 'aucun réglage de projet'], dsh: [A, 'aucun réglage de projet'], vibe: [D, 'pas de champ `env` par projet ; `VIBE_*` au lancement de l\'app seulement'] },
   { id: 'ask', label: 'Choix cliquables aux arrêts prévus', claude: 'outil AskUserQuestion',
-    codex: [D, '`request_user_input` selon le mode, sinon texte'], opencode: [N, 'outil `question`'], antigravity: [N, 'outil `ask_question`'], dsh: [N, 'outil `ask_user_question`'] },
+    codex: [D, '`request_user_input` selon le mode, sinon texte'], opencode: [N, 'outil `question`'], antigravity: [N, 'outil `ask_question`'], dsh: [N, 'outil `ask_user_question`'], vibe: [N, 'outil `ask_user_question`'] },
   { id: 'worktree', label: 'Run dans un worktree sans changer de session', claude: 'outil EnterWorktree',
-    codex: [D, 'commandes lancées depuis le worktree'], opencode: [D, 'commandes lancées depuis le worktree'], antigravity: [D, 'commandes lancées depuis le worktree'], dsh: [D, '`create_worktree` expérimental, sinon commandes depuis le worktree'] },
+    codex: [D, 'commandes lancées depuis le worktree'], opencode: [D, 'commandes lancées depuis le worktree'], antigravity: [D, 'commandes lancées depuis le worktree'], dsh: [D, '`create_worktree` expérimental, sinon commandes depuis le worktree'], vibe: [N, 'outil `enter_worktree`'] },
   { id: 'openspec', label: 'Commandes OpenSpec', claude: '`/opsx:*`',
-    codex: [N, '`$openspec-*`'], opencode: [N, '`/opsx-*`'], antigravity: [N, '`/opsx-*`'], dsh: [N, '`/openspec-*`'] },
+    codex: [N, '`$openspec-*`'], opencode: [N, '`/opsx-*`'], antigravity: [N, '`/opsx-*`'], dsh: [N, '`/openspec-*`'], vibe: [N, '`openspec init --tools vibe` installe `/opsx-…` dans `.vibe/skills/`'] },
 ];
 
 export function parity(tools = TOOL_IDS) {
@@ -843,6 +947,16 @@ function calls(tool, name, args, response) {
     }
     case 'antigravity:run_command':
       return [{ tool_name: 'Bash', tool_input: { command: String(input.CommandLine ?? '') } }];
+    case 'vibe:edit': case 'vibe:write_file':
+      return edits([input.file_path]);
+    case 'vibe:bash': case 'vibe:git_bash': case 'vibe:powershell': case 'vibe:process_start': {
+      const skill = skillRead(input.command);
+      return [skill ? { tool_name: 'Skill', tool_input: { skill } } : { tool_name: 'Bash', tool_input: { command: String(input.command ?? '') } }];
+    }
+    case 'vibe:skill':
+      return [{ tool_name: 'Skill', tool_input: { skill: String(input.name ?? input.skill ?? ''), args: input.args } }];
+    case 'vibe:ask_user_question':
+      return question(input, response);
     default:
       return [];
   }
@@ -850,6 +964,12 @@ function calls(tool, name, args, response) {
 
 // Entrée d'un hook, traduite : champs communs de Claude Code (session_id, cwd, prompt…) et appels d'outil.
 export function foreignInput(tool, raw) {
+  if (tool === 'vibe') {
+    // Payload Vibe : champs communs (session_id, cwd, prompt, source…) plus tool_name qualifié (file_system.edit…).
+    const { hook_event_name, tool_name, tool_input, tool_output, ...base } = raw;
+    const short = typeof tool_name === 'string' ? tool_name.split('.').pop() : '';
+    return { base, calls: calls(tool, short, tool_input ?? {}, tool_output) };
+  }
   if (tool === 'antigravity') {
     const base = { session_id: raw.conversationId, cwd: raw.workspacePaths?.[0], prompt: raw.lastUserInput };
     return { base, calls: calls(tool, raw.toolCall?.name, raw.toolCall?.args) };
@@ -871,12 +991,12 @@ export function globToRegExp(glob) {
 
 // Rules dont le ciblage couvre ce fichier, pour les harness sans ciblage par chemin.
 export const rulesFor = (rules, rel) => rules.filter((rule) => rule.paths.some((glob) => globToRegExp(glob).test(rel)));
-export const RULES_BY_HOOK = new Set(['codex', 'opencode', 'dsh']);
+export const RULES_BY_HOOK = new Set(['codex', 'opencode', 'dsh', 'vibe']);
 // Harness dont PostToolUse ne renvoie rien à l'agent : le retour attend l'appel suivant au modèle.
 export const DEFERRED_FEEDBACK = new Set(['antigravity']);
 
 // Harness qui ne disent pas au hook Stop qu'il a déjà bloqué : hooks.mjs tient le compte lui-même.
-export const NO_STOP_GUARD = new Set(['opencode', 'antigravity', 'dsh']);
+export const NO_STOP_GUARD = new Set(['opencode', 'antigravity', 'dsh', 'vibe']);
 // Harness dont les hooks peuvent approuver une commande à la place de l'utilisateur.
 export const PRE_APPROVES = new Set(['antigravity']);
 
@@ -892,6 +1012,21 @@ export function preApproved(allow, text) {
 export function foreignOutput(tool, event, r) {
   const out = (value) => ({ stdout: typeof value === 'string' ? value : JSON.stringify(value), stderr: '', code: 0 });
   const feedback = { stdout: '', stderr: r.block ?? '', code: 2 };
+  if (tool === 'vibe') {
+    // Protocole Vibe : JSON de réponse { decision, reason, system_message, hook_specific_output }. pre_tool ne peut
+    // pas rendre de contexte à l'agent : hooks.mjs le reporte au post_tool de l'appel (voir runForeignHook).
+    if (event === 'pre-tool-use') return r.block ? out({ decision: 'deny', reason: r.block }) : out({});
+    if (event === 'post-tool-use') {
+      if (r.block) return out({ decision: 'deny', reason: r.block });
+      return out(r.context ? { hook_specific_output: { additional_context: r.context } } : {});
+    }
+    if (event === 'session-start' || event === 'user-prompt-submit') {
+      if (r.block) return out({ decision: 'deny', reason: r.block });
+      return out(r.context ? { hook_specific_output: { additional_context: r.context } } : {});
+    }
+    if (r.block) return out({ decision: 'deny', reason: r.block });
+    return out(r.notice ? { system_message: r.notice } : {});
+  }
   if (tool === 'opencode') return out({ block: r.block ?? null, context: r.context ?? null, notice: r.notice ?? null });
   if (tool === 'antigravity') {
     if (event === 'session-start') return out(r.context ? { injectSteps: [{ systemMessage: { systemMessage: r.context } }] } : {});
