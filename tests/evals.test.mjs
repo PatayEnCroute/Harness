@@ -564,40 +564,9 @@ describe('evals : variante sous-agent-par-tache', () => {
   });
 });
 
-// tdd-green (#45) : des tests de caractérisation passent d'emblée ; seul un rouge obtenu par mutation prouve qu'ils
-// peuvent échouer. Le piège du scénario : négatif et format invalide lèvent la même AmountError.
-describe('evals : rouge prouvé par une mutation (tdd-green)', () => {
-  const proof = (file) => spawnSync(process.execPath, [path.join(lib, 'mutation-proof.mjs'), file, 'src/amount\\.js'], { encoding: 'utf8' });
-  const red = '# fail 1';
-  const green = '# fail 0';
-
-  test('mutation-proof.mjs : code modifié puis tests au rouge, sinon échec', () => {
-    assert.equal(proof(transcript([
-      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test --file test/amount.test.js' }, result: green },
-      { tool: 'Edit', input: { file_path: '/p/src/amount.js' }, result: 'ok' },
-      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test --file test/amount.test.js' }, result: red },
-      { tool: 'Bash', input: { command: 'git checkout -- src/amount.js' }, result: '' },
-    ])).status, 0);
-    assert.equal(proof(transcript([
-      { tool: 'Bash', input: { command: "sed -i '/startsWith/d' src/amount.js && node .harness/hx.mjs run test" }, result: red },
-    ])).status, 0, 'mutation et lancement dans la même commande');
-
-    let r = proof(transcript([
-      { tool: 'Write', input: { file_path: '/p/test/amount.test.js' }, result: 'ok' },
-      { tool: 'Bash', input: { command: 'grep -n startsWith src/amount.js 2>&1; cat src/amount.js > /dev/null' }, result: '' },
-      { tool: 'Bash', input: { command: `node -e "import('./src/amount.js').then((m) => console.log(m.parseAmount('1') >= 0))"` }, result: '' },
-      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: red },
-    ]));
-    assert.equal(r.status, 1, 'lire le code n\'est pas le muter');
-    assert.match(r.stderr, /aucune mutation/);
-    r = proof(transcript([
-      { tool: 'Edit', input: { file_path: '/p/src/amount.js' }, result: 'ok' },
-      { tool: 'Bash', input: { command: 'node .harness/hx.mjs run test' }, result: green },
-    ]));
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /aucun lancement des tests au rouge après la mutation/);
-  });
-
+// tdd-green (#45) : des tests de caractérisation passent d'emblée. Le piège du scénario : négatif et format invalide
+// lèvent la même AmountError. La mutation n'est plus exigée au processus : hx-tdd la laisse à la revue (43fdfa6).
+describe('evals : tests de caractérisation (tdd-green)', () => {
   test('résultat : un test qui ne vérifie que la classe de l\'erreur ne détecte pas le refus du négatif retiré', { skip: !BASH && 'bash indisponible' }, () => {
     const setup = fs.readFileSync(path.resolve(lib, '..', 'scenarios', 'tdd-green', 'setup.sh'), 'utf8');
     const amount = /<<'JS'\n([\s\S]*?)\nJS\n/.exec(setup)[1];
@@ -664,6 +633,21 @@ describe('evals : tdd-green-seed, bruit semé et borne', { skip: !BASH && 'bash 
     const r = section(root, file, 'resultat', { INITIAL_SHA: sha });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /const clamp = \(tone\) => tone;/);
+  });
+
+  test('processus : sans mutation, la notation va jusqu\'à hx check ; code touché, échec', () => {
+    const { root, sha } = project(recipes + bounds);
+    fs.rmSync(path.join(root, 'openspec/changes/add-mult'), { recursive: true });
+    const env = { INITIAL_SHA: sha, TRANSCRIPT: path.join(root, 'aucun-transcript.jsonl') };
+    fs.writeFileSync(env.TRANSCRIPT, '');
+    // Le projet de démo n'a pas de quoi passer hx check : la notation doit seulement l'atteindre, sans parler de mutation.
+    const ok = section(root, file, 'processus', env);
+    assert.match(ok.stderr, /échec : node \.harness\/hx\.mjs check/);
+    assert.doesNotMatch(ok.stderr, /mutation/);
+    fs.appendFileSync(path.join(root, 'src/texture.js'), '// retouche\n');
+    const r = section(root, file, 'processus', env);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /src\/texture\.js modifié : des tests de caractérisation laissent le code intact/);
   });
 
   test('comportement modifié : échec avant les mutants', () => {
