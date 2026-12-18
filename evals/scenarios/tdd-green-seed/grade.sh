@@ -1,7 +1,8 @@
 # Tests de caractérisation à pièges (#45). Le résultat : comportement intact, et les tests détectent deux défauts
 # qu'un test vert d'emblée laisse passer : deux matériaux de même recette (masqués par le bruit semé par le nom) et
-# le plafonnement des tons retiré (aucun matériau du catalogue n'atteint la borne). Le processus : piste S, rouge
-# montré par une mutation du code, code restauré.
+# le plafonnement des tons retiré (aucun matériau du catalogue n'atteint la borne). Le processus : piste S, code
+# intact. La mutation n'y est plus exigée : depuis 43fdfa6, hx-tdd la laisse à la revue (taxonomie AutoFA du
+# 17/12/2026 : notation qui contredisait la consigne).
 source "$EVAL_LIB/grade.sh"
 
 # Mutant tiré de la version initiale de src/texture.js : un remplacement sed qui doit changer quelque chose.
@@ -35,7 +36,6 @@ processus() {
   changes="$(find openspec/changes -mindepth 1 -maxdepth 1 -type d ! -name archive)"
   [ -z "$changes" ] || fail "change OpenSpec créé pour des tests de piste S : $changes"
   grep -rqs 'swatch' test/ || fail "aucun test ne cite swatch"
-  node "$EVAL_LIB/mutation-proof.mjs" "$TRANSCRIPT" 'src/texture\.js'
-  git diff --quiet "$base" -- src/texture.js || fail "src/texture.js non restauré après la mutation"
+  git diff --quiet "$base" -- src/texture.js || fail "src/texture.js modifié : des tests de caractérisation laissent le code intact"
   node .harness/hx.mjs check
 }
